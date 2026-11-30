@@ -1,0 +1,13 @@
+{
+ "default": "linocut",
+ "styles": [
+  {
+   "id": "linocut",
+   "name": "Night linocut",
+   "blurb": "Gold and cream lines carved out of a midnight sky full of small stars.",
+   "ground": "dark",
+   "accent": "#d4b46a",
+   "sample": "art/linocut/dx/12.webp"
+  }
+ ]
+}
