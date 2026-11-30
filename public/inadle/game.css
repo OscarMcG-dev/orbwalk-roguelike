@@ -247,15 +247,182 @@ div.option { cursor: default; }
 .met { margin: 0; color: var(--parch-dark); }
 
 /* ── the Deck ───────────────────────────────────────────────────────── */
+/* A place with shelves: an instrument panel on felt, then each chapter as a suit. Materials only:
+   paper, ink, leaf, wax, felt. Sticky pieces sit under the bar (--bar-h is measured in app.js). */
 body[data-screen="deck"] main { max-width: 760px; }
-.deck .h-title { margin-top: 10px; }
-.suit { display: flex; flex-direction: column; gap: 10px; padding: 12px 0; border-top: 1px solid rgba(201,162,39,.2); content-visibility: auto; contain-intrinsic-size: auto 420px; }
-.suit-head { margin: 0; display: flex; align-items: baseline; gap: 10px; font-size: 22px; }
-.suit-head .numeral { font-size: 28px; min-width: 2.2em; }
-.suit-head .suit-name { flex: 1; font-family: var(--font-body); font-size: 18px; color: var(--parch-light); letter-spacing: 0; }
-.suit-head .count { font-family: var(--font-title); font-size: 20px; color: var(--parch-dark); }
-.suit.complete .count { color: var(--gold-light); }
-.deck-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px; justify-items: center; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0; }
+.deck { gap: 12px; --ix-h: 50px; --pearl: linear-gradient(150deg, #f7f2e9 0%, #e8ecf2 38%, #f4e8ea 68%, #ebf1e8 100%);
+  --prismatic: conic-gradient(from 200deg, #d9908c, #d8c27e, #93c49c, #86a9d2, #a993d0, #d9908c); }
+.deck-top { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; }
+.deck-title { display: flex; align-items: center; gap: 2px; min-height: 48px; }
+.deck-title .h-title { margin: 0; }
+
+/* the panel: felt in a gilt thread */
+.deck-panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "shelf shelf" "gems gems" "marks view"; gap: 8px 10px; align-items: center;
+  padding: 10px 12px 8px; border-radius: 10px;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,.013) 0 1px, transparent 1px 3px), radial-gradient(130% 100% at 50% 0%, #2b1e15 0%, #1b130d 62%, #120c08 100%);
+  box-shadow: inset 0 0 0 1px rgba(201,162,39,.45), inset 0 0 0 5px rgba(0,0,0,.25), inset 0 0 0 6px rgba(201,162,39,.14), 0 8px 22px rgba(0,0,0,.45); }
+.dp-shelf { grid-area: shelf; }
+.dp-gems { grid-area: gems; }
+.dp-marks { grid-area: marks; }
+.dp-view { grid-area: view; justify-self: end; }
+.dp-gems, .dp-marks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+
+/* the shelf: one spine per chapter, filling from the board up; a held chapter wears its band, a full one is gilt */
+.shelf { display: flex; align-items: flex-end; gap: 12px; width: 100%; min-height: 62px; padding: 4px 2px 2px; background: none; border: 0; cursor: pointer; border-radius: 6px; color: inherit; }
+.spines { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(19, minmax(0, 1fr)); gap: 3px; height: 48px; align-items: end; padding: 0 2px 2px;
+  border-bottom: 3px solid #5b4a36; box-shadow: 0 2px 0 rgba(0,0,0,.55); }
+.spine { position: relative; display: block; height: 100%; border-radius: 2px 2px 0 0; background: rgba(0,0,0,.32); box-shadow: inset 0 0 0 1px rgba(201,162,39,.2); overflow: hidden; }
+.spine b { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--f) * 100%); transform-origin: 50% 100%;
+  background: linear-gradient(90deg, rgba(0,0,0,.28), rgba(0,0,0,0) 35%, rgba(255,246,214,.12) 62%, rgba(0,0,0,.22)), var(--c); }
+.spine.held { box-shadow: inset 0 0 0 1px var(--cl); }
+.spine.held::before { content: ''; position: absolute; z-index: 1; left: 2px; right: 2px; top: 3px; height: 2px; background: var(--cl); }
+.spine.full { box-shadow: inset 0 0 0 1.5px #d8b64a; }
+.spine.full::before { height: 4px; left: 0; right: 0; top: 4px; background: var(--leaf); }
+.tally { display: flex; flex-direction: column; align-items: flex-end; line-height: 1; color: var(--gold-light); flex: none; }
+.tally b { font-family: var(--font-title); font-weight: 400; font-size: 2.375rem; min-width: 2.2ch; text-align: right; }
+.tally small { font-size: .9375rem; color: var(--parch-dark); margin-top: 2px; white-space: nowrap; }
+
+/* gems: each edition and mark as its own material, with its count; each one a filter */
+.gem { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; min-width: 44px; padding: 0 12px 0 10px; border-radius: 999px;
+  background: rgba(0,0,0,.28); border: 1.5px solid rgba(201,162,39,.3); color: var(--parch-light); cursor: pointer; transition: border-color .15s, background-color .15s, opacity .15s; }
+.gem b { font-family: var(--font-title); font-weight: 400; font-size: 1.375rem; line-height: 1; min-width: 1.1ch; }
+.gem .swatch { position: relative; display: block; flex: none; width: 17px; height: 24px; border-radius: 3px; box-shadow: 0 1px 2px rgba(0,0,0,.55); }
+.gem .swatch::after { content: ''; position: absolute; inset: 2.5px; border-radius: 1.5px; background: var(--fx-tooth, none), linear-gradient(#f2e7c9, #d6c295); }
+.g-plain .swatch, .g-mended .swatch { background: #1a1410; }
+.g-plain .swatch::after { inset: 1.5px; }
+.g-foil .swatch { background: var(--leaf); }
+.g-holo .swatch { background: var(--prismatic); }
+.g-holo .swatch::after { inset: 3px; }
+.g-holo .swatch::after { background: var(--pearl); }
+.g-mended .swatch svg { position: absolute; inset: 2.5px; z-index: 1; width: calc(100% - 5px); height: calc(100% - 5px); }
+.g-sealed .swatch { width: 21px; height: 21px; border-radius: 47% 53% 50% 48% / 52% 46% 54% 48%; display: grid; place-items: center;
+  background: radial-gradient(circle at 36% 30%, #d0574a 0%, #9e2a22 34%, #6e1610 70%, #4d0d09 100%); box-shadow: inset 0 1px 1px rgba(255,190,170,.35), inset 0 -1px 2px rgba(30,0,0,.55), 0 1px 2px rgba(0,0,0,.55); }
+.g-sealed .swatch::after { display: none; }
+.g-sealed .swatch b { font-family: var(--font-glyph); font-weight: 400; font-size: 10px; min-width: 0; color: #5a0f0a; }
+.gem.none { border-style: dashed; border-color: rgba(201,162,39,.25); background: transparent; }
+.gem.none .swatch { opacity: .4; }
+.gem.on { border-color: var(--gold-light); background: rgba(201,162,39,.17); box-shadow: inset 0 0 0 1px var(--gold-light); }
+.gem.on b { color: var(--gold-light); }
+.deck.filtering .gem:not(.on) { opacity: .55; }
+.gem-pair { display: inline-flex; align-items: center; }
+.goal, .deck-box-btn { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0 4px; background: none; border: 0; border-radius: 6px; cursor: pointer; }
+.goal .fx-meter.m-diamonds { gap: 5px; }
+.goal .fx-meter.m-diamonds i { width: 9px; height: 9px; }
+.goal .fx-meter.m-seal i { width: 22px; height: 22px; }
+.deck-box-btn { position: relative; }
+.deck-box-btn .fx-box { pointer-events: none; }
+.deck-box-btn.waiting::after { content: ''; position: absolute; top: 6px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: radial-gradient(circle at 36% 30%, #d0574a, #7a1a12); box-shadow: 0 1px 2px rgba(0,0,0,.6); }
+.shelf:active, .gem:active, .goal:active, .deck-box-btn:active, .suit-pips:active, .full-mark:active { background-color: rgba(201,162,39,.12); }
+.dp-view .seg { flex-wrap: nowrap; gap: 4px; }
+.dp-view .seg-opt { padding: 0 11px; }
+
+/* arrival: the spines fill left to right and the gems set down, once; then all is still */
+.deck.arrive .spine b { animation: spine-fill .55s cubic-bezier(.22,.8,.3,1) backwards; animation-delay: calc(160ms + var(--i) * 30ms); }
+@keyframes spine-fill { from { transform: scaleY(0); } }
+.deck.arrive :is(.gem, .goal, .deck-box-btn) { animation: gem-set .4s cubic-bezier(.3,1.35,.5,1) backwards; animation-delay: .5s; }
+.deck.arrive .gem:nth-child(2) { animation-delay: .54s; } .deck.arrive .gem-pair .gem { animation-delay: .58s; } .deck.arrive .gem-pair .goal { animation-delay: .7s; }
+.deck.arrive .dp-marks .gem:first-child { animation-delay: .62s; } .deck.arrive .dp-marks .gem:nth-child(2) { animation-delay: .66s; }
+@keyframes gem-set { from { opacity: 0; transform: translateY(-7px); } }
+html.fx-still .deck.arrive *, html.fx-still .deck .suit-fold .chev { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) { .deck.arrive * { animation: none !important; } }
+
+/* the chapter index: a strip under the bar */
+.deck-body { position: relative; }
+.deck-index { position: sticky; top: var(--bar-h, 0px); z-index: 30; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+  height: var(--ix-h); margin: 0 -16px 4px; padding: 3px 12px; background: rgba(13,10,8,.97); border-bottom: 1px solid rgba(201,162,39,.25); }
+.deck-index::-webkit-scrollbar { display: none; }
+.ix { flex: none; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 44px; height: 44px; padding: 0 6px;
+  background: none; border: 0; border-radius: 4px; cursor: pointer; color: rgba(203,180,136,.6); }
+.ix-num { font-family: var(--font-body); font-size: 1rem; line-height: 1; letter-spacing: .04em; white-space: nowrap; }
+.ix.held .ix-num { color: var(--cl); }
+.ix.full .ix-num { color: var(--gold-light); }
+.ix-bar { display: flex; width: 24px; height: 4px; border-radius: 1px; background: rgba(201,162,39,.16); overflow: hidden; }
+.ix-bar b { display: block; width: calc(var(--f) * 100%); background: var(--cl); }
+.ix.full .ix-bar b { background: var(--leaf); }
+.ix.here { background: rgba(201,162,39,.1); }
+.ix.here::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: var(--gold-light); }
+.ix:disabled { opacity: .28; cursor: default; }
+
+/* a suit: plate, name, one pip per card; the head sticks while its chapter scrolls by */
+.suit { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; scroll-margin-top: calc(var(--bar-h, 0px) + var(--ix-h)); }
+.suit-head { position: sticky; top: calc(var(--bar-h, 0px) + var(--ix-h)); z-index: 20; display: flex; align-items: center; margin: 0 -16px; padding: 4px 16px;
+  background: rgba(20,16,12,.97); border-bottom: 1px solid rgba(201,162,39,.16); }
+.suit-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 48px; padding-block: 2px; padding: 0; background: none; border: 0; text-align: left; cursor: pointer; color: inherit; }
+.suit-plate { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 3.7rem; height: 2.1rem; padding: 0 .45rem; border-radius: 5px;
+  background: var(--fx-tooth, none), var(--parch-light); color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--ink), inset 0 0 0 3px var(--parch-light), inset 0 0 0 4px var(--c), 0 2px 3px rgba(0,0,0,.45); }
+.sp-num { font-family: var(--font-body); font-size: 1.0625rem; line-height: 1; letter-spacing: .05em; }
+.sp-glyph { font-family: var(--font-glyph); font-size: 1rem; line-height: 1; color: var(--c); }
+.suit-name { flex: 1; min-width: 0; font-family: var(--font-body); font-size: 1.0625rem; line-height: 1.2; color: var(--parch-light); overflow-wrap: break-word; }
+.chev { flex: none; width: 9px; height: 9px; margin: 0 8px 4px 4px; border-right: 2px solid var(--parch-dark); border-bottom: 2px solid var(--parch-dark); transform: rotate(45deg); transition: transform .2s; }
+.suit.folded .chev { transform: rotate(-45deg); margin-bottom: 0; }
+.suit.folded .deck-grid { display: none; }
+.suit.bare .suit-name { color: var(--parch-dark); }
+.suit.bare .suit-plate { opacity: .7; }
+.suit-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-left: calc(3.7rem + 10px); min-height: 44px; }
+.suit-pips { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 6px 0 0; background: none; border: 0; border-radius: 4px; cursor: pointer; color: var(--parch-dark); }
+.pips-row { display: inline-flex; flex-wrap: wrap; gap: 3px 4px; }
+.pip { display: block; width: 10px; height: 15px; border-radius: 1.5px; }
+.pip.p-none { box-shadow: inset 0 0 0 1px rgba(201,162,39,.38); }
+.pip.p-plain { background: linear-gradient(#f2e7c9, #cdb98c); box-shadow: inset 0 0 0 1px #1a1410; }
+.pip.p-foil { background: var(--leaf); box-shadow: inset 0 0 0 1px rgba(40,26,4,.55); }
+.pip.p-holo { background: var(--pearl) padding-box, var(--prismatic) border-box; border: 2px solid transparent; }
+.suit-n { font-family: var(--font-title); font-size: 1rem; line-height: 1; color: var(--parch-dark); white-space: nowrap; }
+/* a full suit: the plate is leafed, a gilt rule under the head, its rule a tap away */
+.suit.full .suit-plate { background: var(--leaf); box-shadow: inset 0 0 0 1.5px rgba(40,26,4,.7), inset 0 1px 0 rgba(255,250,225,.65), 0 2px 3px rgba(0,0,0,.45); }
+.suit.full .sp-glyph { color: #2a1c06; }
+.suit.full .suit-name { color: var(--gold-light); }
+.suit.full .suit-head { border-bottom: 2px solid transparent; border-image: linear-gradient(90deg, #8f6d17, #f1dc8e 30%, #c9a227 60%, #a8841c) 1; }
+.suit.full .suit-n { color: var(--gold-light); }
+.full-mark { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 8px; background: none; border: 0; border-radius: 4px; cursor: pointer;
+  color: var(--gold-light); font-family: var(--font-title); font-size: 1.125rem; letter-spacing: .03em; white-space: nowrap; }
+.full-mark i { width: 11px; height: 11px; transform: rotate(45deg); background: var(--leaf); box-shadow: 0 0 0 1px var(--ink); }
+
+/* the grid: what she holds, art first; what she does not, a quiet back in its place */
+.deck-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px; justify-items: center; padding-top: 4px; content-visibility: auto; contain-intrinsic-size: auto 300px; }
+.deck-grid:not(:has(> :not([hidden]))) { display: none; }
+/* dimmed in its own colours, not by opacity, so a deal or a filter never flashes it bright */
+.deck-back { width: 104px; aspect-ratio: 7 / 10; border-radius: 9px; display: grid; place-items: center;
+  background: repeating-linear-gradient(45deg, rgba(201,162,39,.045) 0 1px, transparent 1px 12px), repeating-linear-gradient(-45deg, rgba(201,162,39,.045) 0 1px, transparent 1px 12px), linear-gradient(180deg, rgba(28,20,15,.55), rgba(17,12,8,.55));
+  box-shadow: inset 0 0 0 1px rgba(201,162,39,.13), inset 0 0 0 6px rgba(17,12,8,.5), inset 0 0 0 7px rgba(201,162,39,.07); }
+.deck-back span { font-family: var(--font-body); font-size: 1.125rem; letter-spacing: .05em; color: var(--cl); opacity: .22; }
+
+/* the one sentence a shape answers with: a slip of paper under it */
+.tell { position: fixed; z-index: 8600; pointer-events: none; padding: 9px 13px 10px; border-radius: 4px;
+  background: var(--fx-tooth, none), var(--parch-light); color: var(--ink); box-shadow: inset 0 0 0 1px rgba(26,20,16,.45), 0 6px 18px rgba(0,0,0,.55); }
+.tell p { margin: 0; font-size: max(1rem, 16px); line-height: 1.35; }
+.tell::before { content: ''; position: absolute; top: -6px; left: calc(var(--nx, 50%) - 6px); width: 12px; height: 12px; background: var(--parch-light); transform: rotate(45deg); box-shadow: -1px -1px 0 rgba(26,20,16,.3); }
+.tell.above::before { top: auto; bottom: -6px; box-shadow: 1px 1px 0 rgba(26,20,16,.3); }
+
+@media (min-width: 700px) {
+  /* the suit's head and its pips share one sticky line */
+  .suit { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 0; }
+  .suit-head { grid-column: 1; margin-right: 0; padding-right: 8px; min-height: 58px; border-bottom: 2px solid rgba(201,162,39,.16); }
+  .suit-meta { grid-column: 2; position: sticky; top: calc(var(--bar-h, 0px) + var(--ix-h)); z-index: 20; align-self: start; padding: 4px 0 4px 8px; margin-right: -16px; padding-right: 16px; min-height: 58px; border-bottom-width: 2px !important;
+    background: rgba(20,16,12,.97); border-bottom: 1px solid rgba(201,162,39,.16); }
+  .suit.full .suit-meta { border-bottom: 2px solid transparent; border-image: linear-gradient(90deg, #c9a227, #a8841c) 1; }
+  .deck-grid { grid-column: 1 / -1; }
+}
+@media (min-width: 1000px) {
+  body[data-screen="deck"] main { max-width: 1200px; }
+  .deck { --ix-h: 0px; }
+  .deck-panel { grid-template-columns: minmax(280px, 1fr) auto auto auto; grid-template-areas: "shelf gems marks view"; gap: 10px 18px; padding: 10px 16px; }
+  .dp-marks { padding-left: 16px; border-left: 1px solid rgba(201,162,39,.2); }
+  .deck-body { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 0 22px; align-items: start; }
+  .deck-index { flex-direction: column; overflow: visible auto; height: auto; max-height: calc(100dvh - var(--bar-h, 0px) - 24px); margin: 6px 0 0; padding: 4px 0;
+    top: calc(var(--bar-h, 0px) + 12px); background: none; border: 0; border-right: 1px solid rgba(201,162,39,.18); gap: 0; }
+  .ix { width: 100%; height: 38px; flex-direction: row; justify-content: flex-start; gap: 8px; padding: 0 8px; }
+  .ix-bar { order: -1; width: 5px; height: 22px; flex-direction: column-reverse; }
+  .ix-bar b { width: 100%; height: calc(var(--f) * 100%); }
+  .ix.here::after { left: auto; right: -1px; top: 6px; bottom: 6px; width: 2px; height: auto; }
+  .suit-head, .suit-meta { margin-left: 0; margin-right: 0; }
+  .suit-head { padding-left: 4px; }
+  .suit-meta { padding-right: 4px; }
+  .deck-grid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 16px 12px; }
+  .deck-grid .tcard.s-s { --w: 128px; }
+  .deck-back { width: 128px; }
+}
 .card-view { position: fixed; inset: 0; z-index: 8500; background: rgba(7,5,4,.9); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; }
 .card-view .tcard { cursor: pointer; }
 

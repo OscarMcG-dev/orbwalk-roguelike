@@ -2320,7 +2320,7 @@
         later(times[i] || 3150, function () {
           turn(c, { silent: true });
           sfx('flip');
-          later(last ? 380 : 260, function () { sfx('knock'); });
+          later(last ? 380 : 260, function () { sfx('tap' + Math.min(5, i + 1)); });
         });
       });
       later(5650, function () { sfx('chord'); });

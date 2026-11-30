@@ -1142,6 +1142,29 @@
     return ok(preferred) ? preferred : BASE_STYLE;
   }
 
+  /* The Deck at a glance, read-only: how many cards she holds, by edition and by mark, and per
+     chapter (in content order; full = she holds the whole chapter, as fullSuit). Changes nothing. */
+  function collection(meta, C) {
+    const deck = (meta && meta.deck) || {}, marks = (meta && meta.marks) || {};
+    const out = { held: 0, total: 0, plain: 0, foil: 0, holo: 0, mended: 0, sealed: 0, chapters: [] };
+    const byCat = {};
+    for (const d of (C && C.dx) || []) {
+      out.total++;
+      let c = byCat[d.cat];
+      if (!c) { c = byCat[d.cat] = { cat: d.cat, need: 0, have: 0, plain: 0, foil: 0, holo: 0, full: false }; out.chapters.push(c); }
+      c.need++;
+      const ed = deck[d.id];
+      if (!ed) continue;
+      const e = ed === "foil" || ed === "holo" ? ed : "plain";
+      c.have++; c[e]++; out.held++; out[e]++;
+      const mk = marks[d.id] || {};
+      if (mk.mended) out.mended++;
+      if (mk.sealed) out.sealed++;
+    }
+    out.chapters.forEach(c => { c.full = c.need > 0 && c.have === c.need; });
+    return out;
+  }
+
   /* Key criteria text for a diagnosis: from a case if one exists, else from its sorting tiles. */
   function keyFor(C, dx) {
     const d = C.days.find(x => x.case && x.case.dx === dx);
@@ -1164,5 +1187,6 @@
     CUT, POSITIONS, SLOTS, SPREAD_TEXT, migrateMeta, migrateRun,
     previewSpread, layPreview, encounterTouches, slotRule, markRules, speaksFor, fullSuit,
     BASE_STYLE, STYLE_GOALS, styleProgress, syncStyles, openStyle, markStylesSeen, styleToUse,
+    collection,
   };
 });

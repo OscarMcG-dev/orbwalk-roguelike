@@ -128,6 +128,12 @@
       [587, 880, 1175].forEach(function (f, i) { bell(f, 1.3, 0.05, 0.3 + i * 0.12); });
       tone(294, 1.6, 'sine', 0.035, 1, 0.3, 0.2);
     },
+    // five card taps rising up a pentatonic scale, for the deck unboxing (card on felt, each a step higher)
+    tap1: function () { knock(165, 0.24); },
+    tap2: function () { knock(185.6, 0.24); },
+    tap3: function () { knock(206.3, 0.24); },
+    tap4: function () { knock(247.5, 0.25); },
+    tap5: function () { knock(275, 0.27); },
     win: function () { [523, 659, 784, 1047].forEach(function (f, i) { bell(f, 0.8, 0.08, i * 0.11); }); tone(262, 1.2, 'sine', 0.05, 1, 0.2, 0.05); },
     lose: function () { knock(110, 0.32); tone(196, 0.9, 'sine', 0.06, 0.75, 0.12, 0.04); tone(147, 1.2, 'sine', 0.05, 0.85, 0.3, 0.05); }
   };

@@ -39,7 +39,7 @@ const medalFace = (id, glyph) => [g(glyph), FX.artImg("extra:relic_" + id, "meda
 const SFX = window.SFX || { play() {} };
 const sfx = n => { try { SFX.play(n); } catch {} };
 
-const APP_VERSION = "5";
+const APP_VERSION = "6";
 const R = window.Run;
 let C, DX, meta, run = null, screen = "title", ctx = { items: [], state: {}, ref: "" };
 let lay = null;          // the spread being laid: { seed, at: {past|present|future: {dx, rev}|null}, held, dealt }
@@ -298,7 +298,7 @@ const cardOpts = (dx, edition, extra = {}) => ({ name: DX[dx].name, cat: DX[dx].
 function render() {
   document.body.dataset.screen = screen;
   const app = $("#app"), bar = $("#bar");
-  app.replaceChildren(); bar.replaceChildren();
+  app.replaceChildren(); bar.replaceChildren(); untell();
   ctx = { items: [], state: {}, ref: "" };
   if (screen === "title") return renderTitle(app);
   if (screen === "deck") { renderMiniBar(bar, ""); return renderDeck(app); }
@@ -1393,39 +1393,311 @@ function readingShare() {
   return `inadle reading · ${run.outcome === "victory" ? "complete" : "closed"}${run.depth ? " · depth " + run.depth : ""}\n${sq}\n${run.log.cards.length} cards · ${run.gathered} insight`;
 }
 
-/* ---------------- the Deck ---------------- */
+/* ---------------- the Deck ----------------
+   The collection as a place, not a report. At the top an instrument panel: the 19 chapters as
+   spines on a shelf (each fills as that chapter is collected; a spine with any card in it is the
+   every-chapter goal), then the editions and marks as their own materials, each with its count and
+   each a filter. Below, every chapter is a suit: its plate, its name and one pip per card. Every
+   shape answers a tap or a held press with its one sentence (rule text by reference from run.js);
+   nothing explains itself in standing text. */
+const deckView = { filter: null };   // filter: plain | foil | holo | mended | sealed | null
+const ED_NAME = { plain: "Plain", foil: "Foil", holo: "Holo", mended: "Mended", sealed: "Sealed" };
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
 function renderDeck(app) {
   FX.setMood("map");
+  deckView.filter = null;
   const owned = meta.deck;
-  const cats = [...new Set(C.dx.map(d => d.cat))].sort((a, b) => FX.chapter(a).index - FX.chapter(b).index);
-  const total = Object.keys(owned).filter(k => DX[k]).length;
-  const holo = Object.values(owned).filter(e => e === "holo").length, foil = Object.values(owned).filter(e => e === "foil").length;
-  const marks = Object.entries(meta.marks || {}).filter(([dx]) => owned[dx]).map(([, m]) => m);
-  const mended = marks.filter(m => m.mended).length, sealed = marks.filter(m => m.sealed).length;
-  const sec = h("section", { class: "screen deck" },
-    h("h1", { class: "h-title" }, "The Deck"),
-    h("p", { class: "h-sub" }, `${total} of ${C.dx.length} cards · ${foil} foil · ${holo} holo` + (mended ? ` · ${mended} mended` : "") + (sealed ? ` · ${sealed} sealed` : "")),
-  );
-  cats.forEach(cat => {
-    const ch = FX.chapter(cat);
-    const dxs = C.dx.filter(d => d.cat === cat).sort((a, b) => a.name.localeCompare(b.name));
-    const have = dxs.filter(d => owned[d.id]).length;
-    const grid = h("div", { class: "deck-grid" }, dxs.map(d => {
-      const el = owned[d.id] ? FX.card(cardOpts(d.id, owned[d.id], { size: "s", interactive: true })) : FX.card({ cat, size: "s", locked: true });
-      if (owned[d.id]) { el.onclick = () => openCard(d.id, el); el.onkeydown = e => { if (e.key === "Enter") openCard(d.id, el); }; }
+  const col = R.collection(meta, C);
+  const chapters = col.chapters.map(c => ({ ...c, ch: FX.chapter(c.cat),
+    dxs: C.dx.filter(d => d.cat === c.cat).sort((a, b) => a.name.localeCompare(b.name)) }))
+    .sort((a, b) => a.ch.index - b.ch.index);
+  const goals = Object.fromEntries(styleGoals().map(g => [g.id, g]));
+  const view = store.get("deckView", { fold: {} });
+  view.fold = view.fold || {};
+  // an early collection opens on what she holds, not on rows of backs; her own choice is kept
+  if (typeof view.held !== "boolean") view.held = col.held < 20;
+  const saveView = () => store.set("deckView", view);
+  const moving = FX.settings.motion;
+
+  const sec = h("section", { class: "screen deck" + (moving ? " arrive" : "") });
+  const live = h("p", { class: "sr-only", "aria-live": "polite" });
+
+  /* ── the panel ── */
+  const shelf = h("button", { type: "button", class: "shelf",
+    "aria-label": `${col.held} of ${col.total} cards held. Chapters held: ${goals.chapters ? goals.chapters.have : 0} of ${chapters.length}.` },
+    h("span", { class: "spines", "aria-hidden": "true" }, chapters.map((c, i) =>
+      h("i", { class: "spine" + (c.have ? " held" : "") + (c.full ? " full" : ""), style: `--c:${c.ch.color};--cl:${c.ch.light};--f:${(c.have / c.need).toFixed(3)};--i:${i}` }, h("b")))),
+    h("span", { class: "tally", "aria-hidden": "true" }, h("b", { class: "tick", "data-n": col.held }, String(col.held)), h("small", {}, `of ${col.total}`)));
+  pressable(shelf, () => tellOf(shelf, goals.chapters ? goalSentence(goals.chapters) : `${col.held} of ${col.total} cards held.`));
+
+  const gem = id => {
+    const n = col[id];
+    const b = h("button", { type: "button", class: `gem g-${id}` + (n ? "" : " none"), "data-f": id,
+      "aria-label": `${ED_NAME[id]}: ${plural(n, "card", "cards")}`, "aria-pressed": n ? "false" : null },
+      h("i", { class: "swatch", "aria-hidden": "true" }, id === "mended" ? seamSvg() : id === "sealed" ? h("b", {}, g("✦")) : null),
+      n ? h("b", { class: "tick", "data-n": n, "aria-hidden": "true" }, String(n)) : null);
+    pressable(b, () => {
+      if (!n) { tellOf(b, gemSentence(id, n)); return; }
+      sfx("tap");
+      deckView.filter = deckView.filter === id ? null : id;
+      applyDeckView(sec, true);
+      if (deckView.filter) tellOf(b, gemSentence(id, n));
+      else untell();
+    }, () => tellOf(b, gemSentence(id, n)));
+    return b;
+  };
+  const goalBtn = (gl, cls) => {
+    if (!gl) return null;
+    const b = h("button", { type: "button", class: "goal " + cls, "aria-label": goalSentence(gl) }, FX.meter(gl));
+    b.querySelector(".fx-meter")?.removeAttribute("role");
+    b.querySelector(".fx-meter")?.setAttribute("aria-hidden", "true");
+    pressable(b, () => tellOf(b, goalSentence(gl)));
+    return b;
+  };
+  const boxBtn = deckBoxButton(goals);
+  const heldSeg = segment([["all", "All"], ["held", "Held"]], view.held ? "held" : "all", "Show cards", v => {
+    view.held = v === "held"; saveView(); applyDeckView(sec, true);
+  });
+
+  const panel = h("div", { class: "deck-panel plate-felt" },
+    h("div", { class: "dp-shelf" }, shelf),
+    h("div", { class: "dp-gems", role: "group", "aria-label": "Editions" },
+      gem("plain"), gem("foil"), h("span", { class: "gem-pair" }, gem("holo"), goalBtn(goals.holo, "g-diamonds"))),
+    h("div", { class: "dp-marks", role: "group", "aria-label": "Marks" }, gem("mended"), gem("sealed")),
+    h("div", { class: "dp-view" }, heldSeg));
+
+  const top = h("div", { class: "deck-top" },
+    h("div", { class: "deck-title" }, h("h1", { class: "h-title" }, "The Deck"), h("span", { class: "spacer" }),
+      goalBtn(goals.grand, "g-seal"), boxBtn),
+    panel);
+
+  /* ── the chapter index: a strip under the bar on a phone, a rail at the side on a wide screen ── */
+  const index = h("nav", { class: "deck-index", "aria-label": "Chapters" }, chapters.map(c =>
+    h("button", { type: "button", class: "ix" + (c.have ? " held" : "") + (c.full ? " full" : ""), "data-ch": c.ch.index,
+      style: `--c:${c.ch.color};--cl:${c.ch.light};--f:${(c.have / c.need).toFixed(3)}`,
+      "aria-label": `${c.cat}: ${c.have} of ${c.need} held`,
+      onclick: () => jumpTo(c.ch.index) },
+      h("span", { class: "ix-num", "aria-hidden": "true" }, c.ch.numeral), h("i", { class: "ix-bar", "aria-hidden": "true" }, h("b")))));
+
+  /* ── the suits ── */
+  const suits = h("div", { class: "deck-suits" });
+  chapters.forEach(c => {
+    const { ch, dxs } = c;
+    const folded = view.fold[c.cat] != null ? !!view.fold[c.cat] : c.have === 0;
+    const gridId = "suit-grid-" + ch.index;
+    const grid = h("div", { class: "deck-grid", id: gridId }, dxs.map(d => {
+      if (!owned[d.id]) return h("div", { class: "deck-back", "data-owned": "0", "aria-hidden": "true" }, h("span", {}, ch.numeral));
+      const el = FX.card(cardOpts(d.id, owned[d.id], { size: "s", interactive: true }));
+      const mk = marksOf(d.id);
+      el.dataset.owned = "1"; el.dataset.ed = owned[d.id] || "plain";
+      el.dataset.mk = [mk.mended && "mended", mk.sealed && "sealed"].filter(Boolean).join(" ");
+      el.onclick = () => openCard(d.id, el); el.onkeydown = e => { if (e.key === "Enter") openCard(d.id, el); };
       return el;
     }));
     // each chapter deals itself in, in a quick riffle, the first time it scrolls into view
     FX.dealWhenSeen(grid, { stagger: 32, sounds: 3, from: "below" });
-    sec.append(h("section", { class: "suit" + (have === dxs.length ? " complete" : "") },
-      h("h3", { class: "suit-head" }, h("span", { class: "numeral", style: `color:${ch.light}` }, ch.numeral), h("span", { class: "suit-name" }, cat), h("span", { class: "count" }, `${have}/${dxs.length}`)),
-      grid));
+    const fold = h("button", { type: "button", class: "suit-fold", "aria-expanded": String(!folded), "aria-controls": gridId },
+      h("span", { class: "suit-plate", "aria-hidden": "true" }, h("span", { class: "sp-num" }, ch.numeral), h("span", { class: "sp-glyph" }, g(ch.glyph))),
+      h("span", { class: "suit-name" }, c.cat),
+      h("i", { class: "chev", "aria-hidden": "true" }));
+    const pips = h("button", { type: "button", class: "suit-pips", "aria-label": `${c.cat}: ${c.have} of ${c.need} held` },
+      h("span", { class: "pips-row", "aria-hidden": "true" }, dxs.map(d => h("i", { class: "pip p-" + (owned[d.id] ? (owned[d.id] === "foil" || owned[d.id] === "holo" ? owned[d.id] : "plain") : "none") }))),
+      c.have ? h("small", { class: "suit-n", "aria-hidden": "true" }, `${c.have}/${c.need}`) : null);
+    pressable(pips, () => tellOf(pips, `${c.cat}: ${c.have} of ${c.need} held.`));
+    const full = c.full ? h("button", { type: "button", class: "full-mark", "aria-label": R.SPREAD_TEXT.full }, h("i", { "aria-hidden": "true" }), "Full suit") : null;
+    if (full) pressable(full, () => tellOf(full, R.SPREAD_TEXT.full));
+    const section = h("section", { class: "suit" + (c.full ? " full" : "") + (folded ? " folded" : "") + (c.have ? "" : " bare"),
+      id: "ch-" + ch.index, "data-cat": c.cat, style: `--c:${ch.color};--cl:${ch.light}` },
+      h("div", { class: "suit-head" }, fold), h("div", { class: "suit-meta" }, pips, full), grid);
+    fold.onclick = () => {
+      sfx("tap");
+      const now = !section.classList.contains("folded");
+      section.classList.toggle("folded", now);
+      fold.setAttribute("aria-expanded", String(!now));
+      view.fold[c.cat] = now; saveView();
+      if (!now && moving) settleIn([...grid.children].filter(x => !x.hidden).slice(0, 24));
+    };
+    suits.append(section);
   });
+
+  function jumpTo(i) {
+    const s = suits.querySelector("#ch-" + i);
+    if (!s || s.hidden) return;
+    sfx("tap");
+    if (s.classList.contains("folded")) s.querySelector(".suit-fold").click();
+    // grids off screen are laid out lazily (content-visibility), so the page settles as it lands:
+    // go straight there, then correct until the suit's head sits under the bar
+    const at = () => s.getBoundingClientRect().top - parseFloat(getComputedStyle(s).scrollMarginTop || 0);
+    let tries = 0;
+    const settle = () => { const d = at(); if (Math.abs(d) > 1 && tries++ < 6) { scrollBy(0, d); requestAnimationFrame(() => requestAnimationFrame(settle)); } };
+    settle();
+    s.querySelector(".suit-fold").focus({ preventScroll: true });
+  }
+
+  sec.append(top, h("div", { class: "deck-body" }, index, suits), live);
   // one caption line for the whole Deck, held at the foot of the screen: the name of the card she
   // is pressing, has focused, or hovers where the card has no room for it
   sec.append(h("div", { class: "deck-foot" }, FX.nameLine(sec)));
+  sec.__live = live; sec.__view = view;
   app.append(sec);
-  ctx.ref = "deck"; ctx.state = { owned: total };
+  applyDeckView(sec, false);
+  trackBar();
+  watchChapters(sec, index);
+  if (moving) arrive(sec);
+  ctx.ref = "deck"; ctx.state = { owned: col.held, foil: col.foil, holo: col.holo, full: chapters.filter(c => c.full).length };
+}
+
+/* What a gem says: the edition's or mark's rule in run.js's words. Before the first spread exists
+   (her first Reading) an edition only says how many she holds, as the lifted card does. */
+function gemSentence(id, n) {
+  if (id === "mended" || id === "sealed") return R.SPREAD_TEXT[id];
+  if (meta.readings > 0) return R.SPREAD_TEXT[id];
+  return n ? `${plural(n, ED_NAME[id].toLowerCase() + " card", ED_NAME[id].toLowerCase() + " cards")} held.` : `No ${ED_NAME[id].toLowerCase()} cards yet.`;
+}
+/* A deck-style goal: its rule from run.js, then where she stands. */
+function goalSentence(gl) {
+  const at = gl.state === "opened" ? `Done: the ${gl.name} deck is yours.`
+    : gl.state === "waiting" ? `Done: the ${gl.name} deck is waiting in its box.`
+    : gl.state === "arriving" ? `Done: the ${gl.name} deck is still being printed.`
+    : gl.need > 1 ? `${gl.have} of ${gl.need}, for the ${gl.name} deck.` : `It earns the ${gl.name} deck.`;
+  return `${gl.rule} ${at}`;
+}
+/* The small box beside the heading opens the style chooser; a box waiting to be opened shows its wax. */
+function deckBoxButton(goals) {
+  if (!FX.art.available) return null;
+  const list = Object.values(goals);
+  const gl = list.find(x => x.state === "waiting") || list.find(x => x.state === "sealed") || list[0];
+  const box = FX.deckBox({ style: gl ? gl.style : R.BASE_STYLE, state: gl && gl.state === "waiting" ? "waiting" : "sealed", size: 30 });
+  const b = h("button", { type: "button", class: "deck-box-btn" + (gl && gl.state === "waiting" ? " waiting" : ""), "aria-label": "Deck styles" }, box);
+  b.onclick = () => { sfx("tap"); chooseDeckStyle(); };
+  return b;
+}
+/* A two-way choice, as the Card names setting draws it. */
+function segment(opts, cur, label, onPick) {
+  const btns = opts.map(([v, text]) => h("button", { type: "button", role: "radio", class: "seg-opt", "data-v": v }, text));
+  const draw = () => btns.forEach(b => { const on = cur === b.dataset.v; b.setAttribute("aria-checked", on ? "true" : "false"); b.classList.toggle("on", on); });
+  btns.forEach(b => b.onclick = () => { if (cur === b.dataset.v) return; cur = b.dataset.v; sfx("tap"); draw(); onPick(cur); });
+  draw();
+  return h("div", { class: "seg", role: "radiogroup", "aria-label": label }, ...btns);
+}
+/* The mended seam as the gem draws it: one jagged gold line across a scrap of card. */
+function seamSvg() {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", "0 0 14 20"); s.setAttribute("aria-hidden", "true");
+  s.innerHTML = '<path d="M0 6 L4 8 L6 6.5 L8.5 10 L11 11 L14 15" fill="none" stroke="rgba(20,12,6,.7)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><path d="M0 6 L4 8 L6 6.5 L8.5 10 L11 11 L14 15" fill="none" stroke="#e9c766" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>';
+  return s;
+}
+
+/* Filters and the held/all choice: only the grid changes. Cards that stay or arrive settle in. */
+function applyDeckView(sec, animate) {
+  const f = deckView.filter, held = sec.__view.held;
+  sec.classList.toggle("filtering", !!f);
+  sec.querySelectorAll(".gem[data-f]").forEach(b => { if (b.hasAttribute("aria-pressed")) { const on = b.dataset.f === f; b.setAttribute("aria-pressed", String(on)); b.classList.toggle("on", on); } });
+  const shown = [];
+  sec.querySelectorAll(".suit").forEach(s => {
+    let n = 0;
+    s.querySelectorAll(".deck-grid > *").forEach(el => {
+      const own = el.dataset.owned === "1";
+      const ok = f ? own && (el.dataset.ed === f || (el.dataset.mk || "").split(" ").includes(f)) : own || !held;
+      if (el.hidden === ok) el.hidden = !ok;
+      if (ok) { n++; shown.push(el); }
+    });
+    // a filter shows only the suits that have a match; "Held" keeps every suit on the shelf
+    s.hidden = !!f && n === 0;
+    const ix = sec.querySelector(`.ix[data-ch="${s.id.slice(3)}"]`);
+    if (ix) { ix.disabled = s.hidden; }
+  });
+  if (sec.__live) sec.__live.textContent = f ? `Showing ${ED_NAME[f].toLowerCase()} cards only.` : held ? "Showing held cards only." : "Showing all cards.";
+  if (animate && FX.settings.motion) settleIn(shown.filter(onScreen).slice(0, 30));
+}
+const onScreen = el => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; };
+/* A quick, calm settle: a short fade and a few pixels of fall. Transform and opacity only. */
+function settleIn(els) {
+  els.forEach((el, i) => {
+    try { el.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 200, delay: Math.min(i, 12) * 14, easing: "cubic-bezier(.22,.8,.3,1)", fill: "backwards" }); } catch {}
+  });
+}
+/* The panel assembles once on arrival: the spines fill left to right (CSS), the counts tick up. */
+function arrive(sec) {
+  const ticks = [...sec.querySelectorAll(".deck-panel .tick, .deck-top .tick")];
+  const t0 = performance.now() + 180, dur = 520;
+  ticks.forEach(t => { t.textContent = "0"; });
+  const step = now => {
+    const k = Math.max(0, Math.min(1, (now - t0) / dur)), e = 1 - Math.pow(1 - k, 3);
+    ticks.forEach(t => { t.textContent = String(Math.round(+t.dataset.n * e)); });
+    if (k < 1 && sec.isConnected) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  setTimeout(() => sec.classList.remove("arrive"), 1600);
+}
+/* Sticky pieces sit under the bar, whatever its height. */
+function trackBar() {
+  const set = () => document.documentElement.style.setProperty("--bar-h", ($("#bar").offsetHeight || 0) + "px");
+  set();
+  if (!trackBar.on) { trackBar.on = true; addEventListener("resize", set); if (document.fonts) document.fonts.ready.then(set); }
+}
+/* The index marks the chapter she is reading. */
+function watchChapters(sec, index) {
+  if (!("IntersectionObserver" in window)) return;
+  const io = new IntersectionObserver(es => {
+    if (!sec.isConnected) { io.disconnect(); return; }
+    es.forEach(e => { if (e.isIntersecting) {
+      const n = e.target.id.slice(3);
+      index.querySelectorAll(".ix").forEach(b => { const on = b.dataset.ch === n; b.classList.toggle("here", on); if (on) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); });
+      const b = index.querySelector(`.ix[data-ch="${n}"]`);
+      if (b && index.scrollWidth > index.clientWidth) {
+        const l = b.offsetLeft - index.clientWidth / 2 + b.offsetWidth / 2;
+        index.scrollTo({ left: l, behavior: "auto" });
+      }
+    } });
+  }, { rootMargin: "-30% 0px -65% 0px" });
+  sec.querySelectorAll(".suit").forEach(s => io.observe(s));
+}
+
+/* ---------------- tells: the one sentence a shape answers with ----------------
+   A slip of paper under the thing she touched, gone at her next touch or scroll. Screen readers
+   hear it once through the screen's live line. */
+let tellSlip = null, tellAt = 0;
+function untell() { if (tellSlip) { tellSlip.remove(); tellSlip = null; } }
+function tellOf(anchor, text) {
+  untell();
+  const slip = h("div", { class: "tell", "aria-hidden": "true" }, h("p", {}, text));
+  document.body.append(slip);
+  const r = anchor.getBoundingClientRect(), gut = 12;
+  slip.style.maxWidth = Math.min(340, innerWidth - 2 * gut) + "px";
+  const w = slip.offsetWidth;
+  const left = Math.max(gut, Math.min(innerWidth - gut - w, r.left + r.width / 2 - w / 2));
+  let topY = r.bottom + 10;
+  const hgt = slip.offsetHeight;
+  const below = topY + hgt <= innerHeight - gut;
+  if (!below) topY = Math.max(gut, r.top - 10 - hgt);
+  slip.classList.toggle("above", !below);
+  slip.style.left = left + "px"; slip.style.top = topY + "px";
+  slip.style.setProperty("--nx", Math.max(14, Math.min(w - 14, r.left + r.width / 2 - left)) + "px");
+  tellSlip = slip; tellAt = Date.now();
+  const live = document.querySelector(".deck .sr-only[aria-live]");
+  if (live) { live.textContent = ""; setTimeout(() => { live.textContent = text; }, 30); }
+  if (FX.settings.motion) { try { slip.animate([{ opacity: 0, transform: `translateY(${below ? -4 : 4}px)` }, { opacity: 1, transform: "none" }], { duration: 160, easing: "ease-out" }); } catch {} }
+}
+document.addEventListener("pointerdown", e => { if (tellSlip && !tellSlip.contains(e.target)) untell(); }, true);
+// a grid that re-flows under a filter can nudge the page: only her own scrolling takes the slip away
+addEventListener("scroll", () => { if (Date.now() - tellAt > 300) untell(); }, { passive: true, capture: true });
+document.addEventListener("keydown", e => { if (e.key === "Escape") untell(); });
+/* Tap does one thing; a held press (or a right-click) only tells. Enter and Space are taps. */
+function pressable(el, tap, hold) {
+  hold = hold || tap;
+  let t = 0, fired = false, x0 = 0, y0 = 0;
+  const cancel = () => clearTimeout(t);
+  el.addEventListener("pointerdown", e => {
+    if (e.button) return;
+    fired = false; x0 = e.clientX; y0 = e.clientY; cancel();
+    t = setTimeout(() => { fired = true; hold(); }, 420);
+  });
+  el.addEventListener("pointermove", e => { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) cancel(); });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(n => el.addEventListener(n, cancel));
+  el.addEventListener("contextmenu", e => { e.preventDefault(); cancel(); fired = true; hold(); setTimeout(() => { fired = false; }, 400); });
+  el.addEventListener("click", e => { if (fired) { fired = false; e.preventDefault(); return; } tap(); });
 }
 /* The card rises out of the grid to the centre; tap turns it to its criteria; dismiss sends it home. */
 function openCard(dx, fromEl) {
@@ -1599,6 +1871,7 @@ function testHook() {
   meta = R.newMeta(); meta.imported = true;
   if (t === "title") { go("title"); return true; }
   if (styleHook(t)) return true;
+  if (deckHook(t)) return true;
   const first = t === "first";
   if (!first) meta.readings = 2;
   [3, 17, 22, 40, 41, 60, 88, 99, 100, 101, 15].forEach((dx, i) => { if (DX[dx]) meta.deck[dx] = ["plain", "foil", "holo"][i % 3]; });
@@ -1627,6 +1900,32 @@ function testHook() {
   if (kind === "groups") { const o = R.groupsOrder(C, run.enc.day); run = R.act(run, { t: "tile", tile: o[0].t }, env()).run; run = R.act(run, { t: "tile", tile: o[1].t }, env()).run; }
   if (t === "end") { run.hp = 1; run.log.cards.push({ dx: 3, edition: "foil", isNew: true }, { dx: 22, edition: "plain", isNew: false }); run = R.act(run, { t: "abandon" }, env()).run; run.log.ended = "Composure ran out at a consultation."; }
   save(); go("run");
+  return true;
+}
+/* Deck scenes: deck0 (nothing held yet), deck5 (an early collection after the first Reading),
+   deckrich (68 cards: three full suits, every edition, mended and sealed marks, one chapter still
+   empty, a Reading won). deck stays the 11-card scene above. */
+function deckHook(t) {
+  if (!["deck0", "deck5", "deckrich"].includes(t)) return false;
+  if (t === "deck5") {
+    meta.readings = 1;
+    [[22, "foil"], [40, "plain"], [3, "plain"], [88, "holo"], [60, "plain"]].forEach(([dx, ed]) => { if (DX[dx]) meta.deck[dx] = ed; });
+  }
+  if (t === "deckrich") {
+    meta.readings = 9; meta.wins = 2;
+    const full = ["Gender Dysphoria", "Elimination Disorders", "Dissociative Disorders"];
+    C.dx.forEach((d, i) => { if (full.includes(d.cat)) meta.deck[d.id] = ["holo", "foil", "plain"][i % 3]; });
+    C.dx.forEach(d => {
+      if (meta.deck[d.id] || d.cat === "Paraphilic Disorders") return;
+      if ((d.id * 7) % 10 < 5) meta.deck[d.id] = d.id % 9 === 0 ? "holo" : d.id % 4 === 0 ? "foil" : "plain";
+    });
+    const held = Object.keys(meta.deck).map(Number);
+    held.filter((_, i) => i % 9 === 2).forEach(dx => { meta.marks[dx] = { mended: true }; });
+    held.filter((_, i) => i % 13 === 5).forEach(dx => { meta.marks[dx] = Object.assign(meta.marks[dx] || {}, { sealed: true }); });
+    meta = R.markStylesSeen(R.syncStyles(meta, C), C);
+    FX.art.allow(meta.styles.opened);
+  }
+  store.set("meta", meta); go("deck");
   return true;
 }
 /* Earned-deck scenes: boxes (title: sealed boxes, partial progress, new pips filling), chooser (mixed
