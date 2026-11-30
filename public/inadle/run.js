@@ -1042,11 +1042,13 @@
   function applyFx(meta, fx, run) {
     let m = migrateMeta(meta);
     for (const f of fx) {
-      if (f.type === "missed") m.missed[f.dx] = 1;
+      // Mended is a Reading's mark: Study has no stakes, so a miss or a later win there never counts.
+      const staked = !(run && run.study);
+      if (f.type === "missed" && staked) m.missed[f.dx] = 1;
       if (f.type === "card") {
         m.deck = awardCard(m.deck, f.dx, f.edition);
         const mk = Object.assign({}, m.marks[f.dx]);
-        if (m.missed[f.dx]) mk.mended = true;     // named right after once getting it wrong
+        if (m.missed[f.dx] && staked) mk.mended = true;     // named in a Reading after once getting it wrong
         if (f.from === "final") mk.sealed = true; // named at Grand Rounds
         if (mk.mended || mk.sealed) m.marks[f.dx] = mk;
       }

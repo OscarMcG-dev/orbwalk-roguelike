@@ -1398,7 +1398,7 @@ function studySend(action) {
   studyRun = r.run;
   saveLegacy(studyRun.enc);
   r.fx.filter(f => f.type === "played").forEach(f => record(f.kind, C.days[f.day][f.kind], f.won, f.n));
-  meta = R.applyFx(meta, r.fx.filter(f => f.type === "card").map(f => ({ ...f, edition: "plain" })), null);
+  meta = R.applyFx(meta, r.fx.filter(f => f.type === "card").map(f => ({ ...f, edition: "plain" })), { study: true });
   store.set("meta", meta);
   speak = null;
   render();
