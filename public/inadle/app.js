@@ -13,10 +13,12 @@ const h = (tag, attrs = {}, ...kids) => {
   return el;
 };
 
+/* ?preview=unbox-<style>: plays a deck's opening with sample cards, anywhere, and writes nothing. */
+const PREVIEW = (() => { try { const m = /^unbox-([a-z0-9_-]+)$/i.exec(new URLSearchParams(location.search).get("preview") || ""); return m ? m[1] : null; } catch { return null; } })();
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem("inadle:" + k)) ?? d; } catch { return d; } },
-  set(k, v) { try { localStorage.setItem("inadle:" + k, JSON.stringify(v)); } catch {} },
-  del(k) { try { localStorage.removeItem("inadle:" + k); } catch {} },
+  set(k, v) { if (PREVIEW) return; try { localStorage.setItem("inadle:" + k, JSON.stringify(v)); } catch {} },
+  del(k) { if (PREVIEW) return; try { localStorage.removeItem("inadle:" + k); } catch {} },
 };
 
 /* Presentation layer, with a quiet fallback so a missing fx.js never breaks play. */
@@ -26,8 +28,10 @@ const FX = window.FX || {
   card: o => { const d = h("div", { class: "tcard s-" + (o.size || "m") }, o.locked ? "?" : o.name || ""); d.flip = noop; d.setEdition = () => d; d.setArt = () => d; return d; },
   reveal: noop, deal: noop, enter: noop, leave: noop, shake: noop, flash: noop, punch: noop, burst: noop, float: noop,
   typeIn: (el, t) => { el.textContent = t; return Promise.resolve(el); }, embers: noop, toast: noop, settings: { crt: true, motion: true, sound: true }, set() {},
-  art: { load: noop, url: () => null, title: () => null, available: false, styles: [], onChange() {} }, artImg: () => null,
+  art: { load: noop, url: () => null, title: () => null, available: false, styles: [], onChange() {}, allow() {}, shipped: [] }, artImg: () => null,
+  deckBox: () => h("div"), meter: () => h("span"), boxArrive: noop, unbox: noop,
   lift() {}, pick: noop, dealWhenSeen() {}, chooseStyle: noop, mark: noop,
+  nameLine: () => { const p = h("p", { class: "fx-nameline" }); p.set = () => p; return p; }, wasHeld: () => false,
 };
 /* Art for the chosen deck style; null when there is none (the procedural faces stand in). */
 const artUrl = key => FX.art.url(key);
@@ -96,19 +100,23 @@ function onPlayed(f, enc) {
 async function boot() {
   try { C = await (await fetch("content.json", { cache: "no-cache" })).json(); }
   catch { $("#app").append(h("p", { class: "empty" }, "The cards are still being written. Check back soon.")); return; }
-  try { await FX.art.load(); } catch {}
-  // A new style reprints the cards already on screen; the title has none, so redraw it for its art.
-  FX.art.onChange(() => { if (screen === "title") render(); });
   C.dx.forEach(d => { d.name = demojibake(d.name); d.alt = demojibake(d.alt || ""); });
   DX = Object.fromEntries(C.dx.map(d => [d.id, d]));
   L = { case: [], groups: [], duel: [] };
   C.days.forEach((d, i) => { if (d.case) L.case.push(i); if (d.groups?.length === 4) L.groups.push(i); if (d.duel?.length) L.duel.push(i); });
   meta = R.migrateMeta(store.get("meta", {}));
   importHistory();
+  // Goals already met wait as sealed boxes; only opened decks are dealt (her choice is kept for later).
+  meta = R.syncStyles(meta, C); store.set("meta", meta);
+  FX.art.allow(meta.styles.opened);
+  try { await FX.art.load(); } catch {}
+  // A new style reprints the cards already on screen; the title has none, so redraw it for its art.
+  FX.art.onChange(() => { if (screen === "title") render(); });
   try { FX.init(); } catch {}
   $("#fb-cancel").onclick = () => $("#fb").close();
   $("#fb").addEventListener("close", () => rec?.stop());
   setupMic();
+  if (PREVIEW) { go("title"); openBox(R.STYLE_GOALS.find(x => x.style === PREVIEW) || { style: PREVIEW, name: PREVIEW }, { preview: true }); return; }
   if (testHook()) return;
   run = R.migrateRun(store.get("run", null));
   if (run && (typeof run.v !== "number" || run.v > 2 || !run.map)) run = null;
@@ -153,7 +161,7 @@ function dispatch(action) {
   const marksBefore = JSON.parse(JSON.stringify(meta.marks || {}));
   const r = R.act(run, action, env());
   run = r.run;
-  meta = R.applyFx(meta, r.fx, run);
+  meta = R.syncStyles(R.applyFx(meta, r.fx, run), C);
   r.fx.filter(f => f.type === "played").forEach(f => onPlayed(f, run.enc || before.enc));
   speak = spreadSpeech(r.fx, before, run);
   save();
@@ -391,16 +399,16 @@ function fillCostChip(el, guess) {
   el.replaceChildren(h("i", { class: "heart" + (risky ? "" : " gone") }), h("b", {}, label));
 }
 const pastCovers = p => p.inChapter.cause === "past" || p.other.cause === "past";
-const CAUSE_SHORT = { glance: "right chapter, glancing", free: "thinking aloud", hammer: "Reflex Hammer", steady: "Steady Hand", cap: "this case has taken its 3", past: "your Past card" };
+const CAUSE_SHORT = { glance: "right chapter, glancing", free: "thinking aloud", hammer: "Reflex Hammer", steady: "Steady Hand", cap: "this case has taken its 3 composure", past: "your Past card" };
 /* p: previewCase(run, chapter of the highlighted diagnosis); guess: that diagnosis, or null. */
 function caseCostSentence(p, guess) {
-  const last = p.other.last && p.other.cause !== "cap" ? " This is the last clue: running out costs 1 more." : "";
+  const last = p.other.last && p.other.cause !== "cap" ? " This is the last clue: running out costs 1 more composure." : "";
   const part = p.other.cause === "past" && p.other.cost > 0 ? " Your Past card covers part of it." : "";
   const who = guess ? `If ${guess.name} is wrong, it` : "A wrong guess now";
   let s;
   if (!p.inChapter.cost && !p.other.cost) s = `${who} costs nothing (${CAUSE_SHORT[p.other.cause] || CAUSE_SHORT[p.inChapter.cause]}).`;
   else if (p.inChapter.cost === p.other.cost) s = `${who} costs ${p.other.cost} composure.` + part;
-  else s = guess ? `${who} costs ${p.inChapter.cost ? p.inChapter.cost + " composure" : "nothing"} if it shares the answer's chapter, ${p.other.cost} if not.` + part
+  else s = guess ? `${who} costs ${p.inChapter.cost ? p.inChapter.cost + " composure" : "nothing"} if it shares the answer's chapter, ${p.other.cost} composure if not.` + part
     : `A wrong guess in the right chapter ${p.inChapter.cost ? "costs " + p.inChapter.cost : "is free"}; any other costs ${p.other.cost} composure.`;
   // Nothing highlighted yet: say plainly where her Past card would help.
   if (!guess && p.past && p.past.other.cost < p.other.cost) {
@@ -473,7 +481,7 @@ function itemSheet(type, id) {
   const pairs = type === "talisman" ? (T.pairs || []).map(p => R.TALISMANS[p].name) : [];
   sheet(h("div", { class: "sheet-body" },
     h("div", { class: "sheet-head" }, h("span", { class: "medal big" }, medalFace(id, type === "talisman" ? TAL_GLYPH[id] : TIN_GLYPH[id])),
-      h("div", {}, h("h3", {}, T.name), h("div", { class: "muted kind" }, type === "talisman" ? "Talisman, always on" : "Tincture, used once"))),
+      h("div", {}, h("h3", {}, T.name), h("div", { class: "muted kind" }, type === "talisman" ? "Talisman, always on" : "Tincture, single use"))),
     h("p", { class: "effect" }, T.desc),
     T.flavour ? h("p", { class: "flavour" }, T.flavour) : null,
     pairs.length ? h("p", { class: "muted pairs" }, "Works well with " + pairs.join(" and ") + ".") : null,
@@ -515,8 +523,8 @@ function openMenu() {
     settingsBlock(),
     run && !run.outcome ? h("button", { class: "btn danger", onclick: e => {
       if (e.target.dataset.sure) { closeSheet(); dispatch({ t: "abandon" }); return; }
-      e.target.dataset.sure = 1; e.target.textContent = "Tap again to close the reading";
-    } }, "Close this reading") : null));
+      e.target.dataset.sure = 1; e.target.textContent = "Tap again to close the Reading";
+    } }, "Close this Reading") : null));
 }
 function settingsBlock() {
   const row = (key, label) => {
@@ -525,9 +533,72 @@ function settingsBlock() {
     box.onchange = () => { FX.set(key, box.checked); sfx("tap"); };
     return h("label", { class: "toggle", for: "set-" + key }, box, h("span", {}, label));
   };
-  return h("div", { class: "settings" }, row("sound", "Sound"), row("crt", "Film finish"), row("motion", "Motion"), styleButton());
+  return h("div", { class: "settings" }, row("sound", "Sound"), row("crt", "Film finish"), row("motion", "Motion"), namesChoice(), styleButton());
 }
-const chooseDeckStyle = () => FX.chooseStyle({ nameFor: id => DX[id] ? { name: DX[id].name, cat: DX[id].cat } : null });
+/* Card names: art first (the name on hover, focus or a held press) or always on the card. */
+function namesChoice() {
+  const opts = [["hover", "On hover"], ["always", "Always"]];
+  const btns = opts.map(([v, label]) => h("button", { type: "button", role: "radio", class: "seg-opt", "data-v": v }, label));
+  const draw = () => btns.forEach(b => { const on = (FX.settings.cardNames || "hover") === b.dataset.v; b.setAttribute("aria-checked", on ? "true" : "false"); b.classList.toggle("on", on); });
+  btns.forEach(b => b.onclick = () => { FX.set("cardNames", b.dataset.v); sfx("tap"); draw(); });
+  draw();
+  return h("div", { class: "seg", role: "radiogroup", "aria-label": "Card names" }, h("span", { class: "seg-label", "aria-hidden": "true" }, "Card names"), ...btns);
+}
+const chooseDeckStyle = () => FX.chooseStyle({ nameFor: id => DX[id] ? { name: DX[id].name, cat: DX[id].cat } : null,
+  goals: styleGoals(), onOpen: g => openBox(g), onWatch: g => openBox(g) });
+
+/* ---------------- earned decks ----------------
+   Night linocut is the starting deck; the others are earned (run.js STYLE_GOALS). A met goal
+   leaves a sealed box: on the title, at the end of a Reading and in the chooser. She opens it
+   when she chooses. Never on encounter screens. */
+const styleGoals = () => R.styleProgress(meta, C, FX.art.shipped && FX.art.shipped.length ? FX.art.shipped : null);
+const presented = new Set();   // boxes that have arrived this session: they wait, they do not arrive again
+/* Her best five for the opening: holo, then foil, then the most recently won; unowned art fills the rest. */
+function bestCards() {
+  const rank = { holo: 0, foil: 1, plain: 2 };
+  const recent = run && run.log ? run.log.cards.map(c => c.dx).reverse() : [];
+  const owned = Object.keys(meta.deck).filter(id => DX[id]).map(Number)
+    .sort((a, b) => (rank[meta.deck[a]] - rank[meta.deck[b]]) || ((recent.indexOf(a) < 0 ? 99 : recent.indexOf(a)) - (recent.indexOf(b) < 0 ? 99 : recent.indexOf(b))) || b - a)
+    .slice(0, 5).map(id => ({ dx: id, name: DX[id].name, cat: DX[id].cat, edition: meta.deck[id] }));
+  // unowned: art only, no name
+  for (const d of C.dx) { if (owned.length >= 5) break; if (!meta.deck[d.id]) owned.push({ dx: d.id, cat: d.cat, edition: "plain", secret: true }); }
+  return owned;
+}
+const SAMPLE = [[22, "holo"], [12, "holo"], [48, "foil"], [53, "foil"], [40, "plain"]];
+function openBox(g, o = {}) {
+  const cards = o.preview ? SAMPLE.filter(([id]) => DX[id]).map(([id, ed]) => ({ dx: id, name: DX[id].name, cat: DX[id].cat, edition: ed })) : bestCards();
+  return FX.unbox({ style: g.style, name: g.name, cards, preview: !!o.preview, auto: !!o.auto, at: o.at,
+    onOpened: () => { meta = R.openStyle(meta, g.style); store.set("meta", meta); FX.art.allow(meta.styles.opened); } })
+    .then(how => {
+      if (o.preview) return;
+      if (screen === "title" || (screen === "run" && run && run.phase === "end")) render();
+      if (how === "use") FX.setStyle(g.style);
+    });
+}
+/* The boxes not yet opened, each with its progress; new pips fill, a newly met goal's box arrives.
+   fromEnd: the end of a Reading (larger, with the rule under a sealed box). */
+function styleBoxes(o = {}) {
+  const gs = styleGoals().filter(g => g.state !== "opened" && (!o.only || o.only(g)));
+  if (!gs.length) return null;
+  const wrap = h("div", { class: "style-boxes" + (o.cls ? " " + o.cls : "") });
+  const later = [];
+  gs.forEach(g => {
+    const box = FX.deckBox({ style: g.style, state: g.state, size: o.size || 54 });
+    const m = g.state === "sealed" ? FX.meter(g, { fillFrom: g.seen }) : null;
+    const waiting = g.state === "waiting";
+    const item = h(waiting ? "button" : "div", { class: "style-box st-" + g.state, type: waiting ? "button" : null,
+      "aria-label": g.name + (g.state === "sealed" ? ". " + g.rule + ` ${g.have} of ${g.need}.` : "") },
+      box, h("span", { class: "sb-name", "aria-hidden": "true" }, g.name), o.rule && g.state === "sealed" ? h("span", { class: "sb-rule", "aria-hidden": "true" }, g.rule) : null, m);
+    item.onclick = waiting ? () => { sfx("tap"); openBox(g); } : () => { sfx("tap"); chooseDeckStyle(); };
+    if (waiting && !presented.has(g.style)) { presented.add(g.style); box.classList.add("pre-arrive"); later.push(() => FX.boxArrive(box)); }
+    if (m && g.seen < g.have) later.push(() => m.fill(0));
+    wrap.append(item);
+  });
+  // after the screen has settled: arrivals and fills, then she has seen them
+  setTimeout(() => { later.forEach((f, i) => setTimeout(f, i * 260)); }, o.delay || 500);
+  meta = R.markStylesSeen(meta, C); store.set("meta", meta);
+  return wrap;
+}
 function styleButton() {
   if (!FX.art.available) return null;
   const cur = FX.art.styles.find(s => s.id === FX.art.current);
@@ -536,10 +607,11 @@ function styleButton() {
 }
 /* Offered once, gently, the first time printed art exists: a note on the title, never a modal. */
 function styleOffer() {
-  if (!FX.art.available || FX.settings.styleOffered || FX.art.styles.length < 2) return null;
+  const open = FX.art.styles.filter(s => !FX.art.allowed || FX.art.allowed(s.id));
+  if (PREVIEW || !FX.art.available || FX.settings.styleOffered || open.length < 2) return null;
   FX.set("styleOffered", true);
   const note = h("div", { class: "style-offer plate" },
-    h("p", {}, "The deck has been printed in ", FX.art.styles.length === 4 ? "four" : FX.art.styles.length, " styles."),
+    h("p", {}, "The deck has been printed in ", ["", "", "two", "three", "four"][open.length] || open.length, " styles."),
     h("div", { class: "row" },
       h("button", { class: "btn small", onclick: () => { note.remove(); chooseDeckStyle(); } }, "Choose a style"),
       h("button", { class: "btn ghost small", onclick: () => { note.remove(); sfx("tap"); } }, "Not now")));
@@ -558,14 +630,15 @@ function renderTitle(app) {
     h("p", { class: "h-sub" }, "A reading in diagnoses."),
     styleOffer(),
     h("div", { class: "title-actions" },
-      active ? h("button", { class: "btn primary", onclick: () => go("run") }, "Continue the reading") : null,
+      active ? h("button", { class: "btn primary", onclick: () => go("run") }, "Continue the Reading") : null,
       h("button", { class: "btn" + (active ? "" : " primary"), onclick: e => {
-        if (active && !e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = "Tap again: the current reading ends"; return; }
+        if (active && !e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = "Tap again to close the Reading"; return; }
         beginReading();
-      } }, active ? "Begin a new reading" : "Begin a reading"),
+      } }, active ? "Begin a new Reading" : "Begin a Reading"),
       depthPick,
       h("button", { class: "btn ghost", onclick: () => go("deck") }, `The Deck · ${owned} of ${C.dx.length}`),
       h("a", { class: "btn ghost", href: "#study" }, "Study")),
+    PREVIEW ? null : styleBoxes({ cls: "title-boxes", size: 48 }),
     meta.readings ? h("p", { class: "muted record" }, `${meta.readings} reading${meta.readings === 1 ? "" : "s"} · ${meta.wins} won · streak ${meta.streak} · best streak ${meta.bestStreak}`) : null,
     h("div", { class: "title-foot" }, settingsBlock(), h("button", { class: "btn ghost small", onclick: openFeedback }, "Feedback")),
     h("p", { class: "muted disclaimer" }, "AI-written practice cases. Not clinical advice.")));
@@ -598,6 +671,10 @@ function renderLayBar(bar) {
     hearts(run.hp, run.maxHp),
     feedbackButton()));
 }
+/* A chapter's short label for a narrow line under a card: whole words, with soft hyphens at the joins
+   of the long ones so a word that cannot fit breaks where a reader expects (never dots, never cut). */
+const SHY = { Neurodevelopmental: "Neuro\u00addevelop\u00admental", Neurocognitive: "Neuro\u00adcognitive", Dissociative: "Dis\u00adsociative", Personality: "Person\u00adality", Elimination: "Elimi\u00adnation", Depressive: "Depres\u00adsive", Paraphilic: "Para\u00adphilic", "Sleep-Wake": "Sleep-Wake" };
+const chapLabel = cat => { const s = FX.chapter(cat).short; return s ? (SHY[s] || s) : cat; };
 const layChoice = () => Object.fromEntries(R.SLOTS.map(s => [s, lay.at[s] ? { dx: lay.at[s].dx, rev: !!lay.at[s].rev } : null]));
 const laidAt = dx => R.SLOTS.find(s => lay.at[s] && lay.at[s].dx === dx) || null;
 function renderLay(app) {
@@ -645,7 +722,7 @@ function renderLay(app) {
     const c = FX.card(cardOpts(d.dx, d.edition, { size: "s", mended: d.mended, sealed: d.sealed }));
     const ch = FX.chapter(DX[d.dx].cat);
     const w = h("div", { class: "lay-card", role: "button", tabindex: "0", "data-dx": d.dx }, c);
-    socket.append(w, h("span", { class: "socket-chip", style: `color:${ch.light}` }, ch.short || DX[d.dx].cat));
+    socket.append(w, h("span", { class: "socket-chip", style: `color:${ch.light}` }, chapLabel(DX[d.dx].cat)));
     hand.append(socket);
     cards[d.dx] = { w, c, socket, rot: k * 5 };
     bindLayCard(w, d.dx);
@@ -732,7 +809,8 @@ function renderLay(app) {
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", end);
       removeEventListener("pointercancel", end);
-      if (!was.drag) { if (e.type === "pointerup" && w.isConnected) tap(dx); return; }
+      // a press held long enough to read the name is a look, not a pick
+      if (!was.drag) { if (e.type === "pointerup" && w.isConnected && !FX.wasHeld(w)) tap(dx); return; }
       const over = e.type === "pointerup" ? seatAt(e.clientX, e.clientY) : null;
       const from = was.ghost.getBoundingClientRect();
       was.ghost.remove();
@@ -794,7 +872,7 @@ function renderLay(app) {
       P.seat.classList.toggle("filled", !!lay.at[s]);
       P.seat.classList.toggle("target", lay.held != null);
       P.back.hidden = !lay.at[s];
-      P.chip.textContent = lay.at[s] ? (FX.chapter(DX[lay.at[s].dx].cat).short || DX[lay.at[s].dx].cat) : "";
+      P.chip.textContent = lay.at[s] ? chapLabel(DX[lay.at[s].dx].cat) : "";
       P.chip.style.color = lay.at[s] ? FX.chapter(DX[lay.at[s].dx].cat).light : "";
       // a line only under a place with a card on it; an empty place answers a tap on its name
       P.line.className = "place-line" + (sl && sl.rev ? " rev" : "");
@@ -805,13 +883,26 @@ function renderLay(app) {
     linesBox.hidden = !count;
     layBtn.disabled = !count;
     layBtn.textContent = count ? `Lay ${count}` : "Lay";
-    // the caption: the card in hand, or what to do next
-    // the card in hand by name; how to lay is said only the first time
-    if (lay.held != null) {
-      const d = run.dealt.find(x => x.dx === lay.held);
-      caption.replaceChildren(h("span", {}, h("b", {}, DX[d.dx].name), h("span", { class: "muted" }, ` · ${DX[d.dx].cat}`)));
-    } else caption.replaceChildren(firstTime ? h("span", {}, count ? "Tap a laid card to turn it reversed." : "Tap a card, then a place. Or drag it.") : "");
+    drawCaption();
   }
+  /* The caption: the card she is looking at (held press, keyboard focus, a hover with no room on
+     the card), else the card in hand, by name; how to lay is said only the first time. The line
+     keeps its height, so a name arriving moves nothing. */
+  let looking = null, shownName = undefined;
+  function drawCaption() {
+    const name = looking != null ? looking : lay.held != null ? DX[lay.held].name : null;
+    const how = firstTime ? (R.SLOTS.some(s => lay.at[s]) ? "Tap a laid card to turn it reversed." : "Tap a card, then a place. Or drag it.") : "";
+    const key = name ? "n:" + name : "h:" + how;
+    if (key === shownName) return;
+    shownName = key;
+    if (name) caption.replaceChildren(h("span", { class: "cap-name" }, h("b", {}, name)));
+    else caption.replaceChildren(how ? h("span", {}, how) : "");
+  }
+  sec.addEventListener("tc-name", e => {
+    const d = e.detail;
+    looking = d.on && (d.via !== "hover" || !d.fit) ? d.name : null;
+    drawCaption();
+  });
 
   update(false);
   if (!lay.dealt) { lay.dealt = true; FX.deal([...hand.querySelectorAll(".lay-card")], { stagger: 90, from: "below" }); }
@@ -904,7 +995,7 @@ function renderMap(app) {
     if (here && !focus) focus = node;
     board.append(node);
   });
-  const tip = run.first && !run.at ? h("p", { class: "lede center" }, "The spread is laid. Every card shows what it is; the glowing ones are open to you. Begin at the bottom.") : null;
+  const tip = run.first && !run.at ? h("p", { class: "lede center" }, "The table is laid. Every card shows what it is; the glowing ones are open to you. Begin at the bottom.") : null;
   // A reversed encounter is a cost: say it before she steps in, and only when one is open to her.
   // (Which positions a node could wake is shown by its pips; the wording is in their aria-labels.)
   let dock = null;
@@ -937,7 +1028,7 @@ function renderEncounter(app, r, send) {
   }
 }
 const TIPS = {
-  case: "Name the diagnosis. Your first wrong guess is free, and a guess in the right chapter never costs.",
+  case: "Name the diagnosis. Your first wrong guess is free, and a guess in the right chapter costs nothing.",
   groups: "Four diagnoses, four features each. The first mistake is free.",
   duel: "Pick the better fit. The first miss is free; four of five earns a talisman.",
 };
@@ -975,7 +1066,7 @@ function revLine(r) {
 }
 function continueButton(r, send, label) {
   if (r.study) return studyNextButton();
-  const end = r.enc.kind === "case" && r.enc.final && r.enc.won && !r.outcome ? "Close the reading" : r.outcome ? "Continue" : label || "Continue";
+  const end = r.enc.kind === "case" && r.enc.final && r.enc.won && !r.outcome ? "Close the Reading" : r.outcome ? "Continue" : label || "Continue";
   return h("button", { class: "btn primary", onclick: () => { sfx("tap"); send({ t: "done" }); } }, end);
 }
 
@@ -1221,7 +1312,7 @@ function renderShop(app, r, send) {
     else { name = "A proper night's sleep"; desc = "Gain 1 maximum composure and restore 1."; icon = "☾"; }
     let why = "";
     if (it.sold) why = "Bought";
-    else if (r.insight < p) why = `${p - r.insight} short`;
+    else if (r.insight < p) why = `${p - r.insight} insight short`;
     else if (it.type === "tincture" && r.tinctures.length >= R.TINCTURE_CAP) why = "Bag full";
     else if (it.type === "heal" && r.hp >= r.maxHp) why = "Composure full";
     list.append(h("div", { class: "ware plate" + (it.sold ? " sold" : "") },
@@ -1264,24 +1355,29 @@ function renderEnd(app) {
   const artKey = "extra:" + (won ? "victory" : "defeat");
   const sec = h("section", { class: "screen end" },
     artUrl(artKey) ? h("div", { class: "art-box end-art" }, FX.artImg(artKey, "", { retina: true, eager: true })) : null,
-    h("h1", { class: "h-title" }, won ? "The reading is complete" : "The reading closes"),
+    h("h1", { class: "h-title" }, won ? "The Reading is complete" : "The Reading closes"),
     h("p", { class: "h-sub" }, run.log.ended || ""),
     h("div", { class: "end-stats", role: "group", "aria-label": `${run.gathered} insight gathered, ${run.visited.length} of ${R.ROWS + 1} cards turned` },
       h("span", { class: "insight" }, h("i", { class: "coin" }), h("b", {}, run.gathered))));
   if (run.log.cards.length) {
     const row = h("div", { class: "card-row" }, run.log.cards.map(c => {
-      const el = FX.card(cardOpts(c.dx, c.edition, { size: "s", interactive: true }));
+      // the reading's result: what she named, by name
+    const el = FX.card(cardOpts(c.dx, c.edition, { size: "s", interactive: true, names: "show" }));
       el.onclick = () => openCard(c.dx, el);
       return h("div", { class: "kept" }, el, c.isNew ? h("small", { class: "new" }, "new") : null);
     }));
-    sec.append(row);
+    const cap = FX.nameLine(row);
+    sec.append(row, cap);
     setTimeout(() => FX.deal(row.children, { stagger: 90 }), 120);
   }
+  // the decks: new pips fill; a goal met in this Reading brings its box, which sets down and waits
+  const boxes = styleBoxes({ cls: "end-boxes", size: 72, rule: true, delay: 900 });
+  if (boxes) sec.append(boxes);
   const met = run.log.met.filter(dx => !run.log.cards.some(c => c.dx === dx));
   if (met.length) sec.append(h("h3", { class: "section-title" }, "Also met"), h("p", { class: "met" }, met.map(dx => DX[dx].name).join(" · ")));
   if (won && meta.depthUnlocked > run.depth) sec.append(h("p", { class: "tip" }, `Depth ${ROMAN[meta.depthUnlocked]} is open: ${R.DEPTHS[meta.depthUnlocked].name}. ${R.DEPTHS[meta.depthUnlocked].desc}`));
   sec.append(h("div", { class: "dock" },
-    h("button", { class: "btn primary", onclick: () => beginReading() }, "New reading"),
+    h("button", { class: "btn primary", onclick: () => beginReading() }, "New Reading"),
     h("div", { class: "dock-row" },
       h("button", { class: "btn ghost", onclick: () => go("deck") }, "The Deck"),
       h("button", { class: "btn ghost", onclick: e => share(e.target, readingShare()) }, "Copy"),
@@ -1325,6 +1421,9 @@ function renderDeck(app) {
       h("h3", { class: "suit-head" }, h("span", { class: "numeral", style: `color:${ch.light}` }, ch.numeral), h("span", { class: "suit-name" }, cat), h("span", { class: "count" }, `${have}/${dxs.length}`)),
       grid));
   });
+  // one caption line for the whole Deck, held at the foot of the screen: the name of the card she
+  // is pressing, has focused, or hovers where the card has no room for it
+  sec.append(h("div", { class: "deck-foot" }, FX.nameLine(sec)));
   app.append(sec);
   ctx.ref = "deck"; ctx.state = { owned: total };
 }
@@ -1343,6 +1442,7 @@ function openCard(dx, fromEl) {
   if (mk.sealed) notes.push(R.SPREAD_TEXT.sealed);
   FX.lift(cardOpts(dx, ed, { back: { heading: DX[dx].name, text: k.key || "No criteria written yet." } }), fromEl,
     { label: DX[dx].name, hint: "Tap the card to turn it to its criteria.", notes });
+  // (the lift opens art first; the dialog's own label keeps the name for screen readers)
 }
 
 /* ---------------- Study: the catalogue, no stakes ---------------- */
@@ -1398,7 +1498,7 @@ function studySend(action) {
   studyRun = r.run;
   saveLegacy(studyRun.enc);
   r.fx.filter(f => f.type === "played").forEach(f => record(f.kind, C.days[f.day][f.kind], f.won, f.n));
-  meta = R.applyFx(meta, r.fx.filter(f => f.type === "card").map(f => ({ ...f, edition: "plain" })), { study: true });
+  meta = R.syncStyles(R.applyFx(meta, r.fx.filter(f => f.type === "card").map(f => ({ ...f, edition: "plain" })), { study: true }), C);
   store.set("meta", meta);
   speak = null;
   render();
@@ -1408,7 +1508,7 @@ function studyNextButton() {
   const { mode } = study;
   const i = nextUnplayed(mode, study.idx);
   const label = { case: "Next consultation", groups: "Next board", duel: "Next differential" }[mode];
-  if (i < 0) return h("p", { class: "muted" }, "That was the last one. You have played them all.");
+  if (i < 0) return h("p", { class: "muted" }, "You have played them all.");
   return h("button", { class: "btn primary", onclick: () => { store.set("pos:" + mode, i); study.idx = i; history.replaceState(null, "", `#study/${mode}/${i + 1}`); render(); window.scrollTo(0, 0); } }, label);
 }
 
@@ -1498,6 +1598,7 @@ function testHook() {
   Object.keys(localStorage).filter(k => k.startsWith("inadle:") && k !== "inadle:fx").forEach(k => localStorage.removeItem(k));
   meta = R.newMeta(); meta.imported = true;
   if (t === "title") { go("title"); return true; }
+  if (styleHook(t)) return true;
   const first = t === "first";
   if (!first) meta.readings = 2;
   [3, 17, 22, 40, 41, 60, 88, 99, 100, 101, 15].forEach((dx, i) => { if (DX[dx]) meta.deck[dx] = ["plain", "foil", "holo"][i % 3]; });
@@ -1526,6 +1627,43 @@ function testHook() {
   if (kind === "groups") { const o = R.groupsOrder(C, run.enc.day); run = R.act(run, { t: "tile", tile: o[0].t }, env()).run; run = R.act(run, { t: "tile", tile: o[1].t }, env()).run; }
   if (t === "end") { run.hp = 1; run.log.cards.push({ dx: 3, edition: "foil", isNew: true }, { dx: 22, edition: "plain", isNew: false }); run = R.act(run, { t: "abandon" }, env()).run; run.log.ended = "Composure ran out at a consultation."; }
   save(); go("run");
+  return true;
+}
+/* Earned-deck scenes: boxes (title: sealed boxes, partial progress, new pips filling), chooser (mixed
+   states: riso opened, pastel waiting, rws sealed; use &art=fixture so all four are printed),
+   earned (end of a won Reading: Risograph's goal met, its box arrives), unbox (the opening, settled),
+   unbox-mid (the opening, playing). &unship=pastel (localhost) shows the "arriving soon" state. */
+function styleHook(t) {
+  if (!["boxes", "chooser", "earned", "unbox", "unbox-mid"].includes(t)) return false;
+  meta.readings = 3;
+  const cats = [...new Set(C.dx.map(d => d.cat))];
+  cats.slice(0, 9).forEach((cat, i) => { meta.deck[C.dx.find(d => d.cat === cat).id] = i < 3 ? "holo" : i < 6 ? "foil" : "plain"; });
+  meta = R.markStylesSeen(meta, C);
+  // two more chapters and one more holo since she last looked: those pips fill
+  cats.slice(9, 11).forEach(cat => { meta.deck[C.dx.find(d => d.cat === cat).id] = "plain"; });
+  meta.deck[C.dx.find(d => !meta.deck[d.id]).id] = "holo";
+  if (t === "chooser") {
+    C.dx.filter(d => !meta.deck[d.id]).slice(0, 2).forEach(d => { meta.deck[d.id] = "holo"; });
+    meta.wins = 1;
+    meta = R.openStyle(R.syncStyles(meta, C), "riso");
+  }
+  if (t === "earned") {
+    // the Reading just won: wins is counted, the goal is met, its pip has not been shown
+    meta.wins = 1; meta = R.syncStyles(meta, C);
+    run = R.newRun({ seed: 7, meta, now: Date.now() });
+    run.phase = "end"; run.outcome = "victory"; run.gathered = 21;
+    run.log.cards.push({ dx: 22, edition: "holo", isNew: true }, { dx: 15, edition: "foil", isNew: false });
+    run.log.ended = "Grand Rounds, named.";
+  }
+  if (t === "unbox" || t === "unbox-mid") { meta.wins = 1; meta = R.syncStyles(meta, C); }
+  FX.art.allow(meta.styles.opened);
+  store.set("meta", meta);
+  if (t === "earned") { save(); go("run"); return true; }
+  go("title");
+  const g = styleGoals().find(x => x.style === "riso");
+  if (t === "chooser") setTimeout(chooseDeckStyle, 300);
+  if (t === "unbox") setTimeout(() => openBox(g, { at: "settled" }), 300);
+  if (t === "unbox-mid") setTimeout(() => openBox(g, { auto: true }), 300);
   return true;
 }
 /* Spread scenes: spread (laying, empty), spread3 (three laid, one reversed), strip (map with a spread),

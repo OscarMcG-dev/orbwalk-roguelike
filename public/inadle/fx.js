@@ -26,12 +26,14 @@
   // ── settings ────────────────────────────────────────────────────────────
   var osReduce = false;
   try { osReduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { /* ignore */ }
-  var settings = { crt: true, motion: !osReduce, sound: true, style: '', styleOffered: false };
+  // cardNames: 'hover' (art first; the name on hover, focus or a held press) or 'always'
+  var settings = { crt: true, motion: !osReduce, sound: true, style: '', styleOffered: false, cardNames: 'hover' };
   try {
     var saved = JSON.parse(localStorage.getItem(STORE) || 'null');
     if (saved && typeof saved === 'object') {
       ['crt', 'motion', 'sound', 'styleOffered'].forEach(function (k) { if (typeof saved[k] === 'boolean') settings[k] = saved[k]; });
       if (typeof saved.style === 'string') settings.style = saved.style;
+      if (saved.cardNames === 'always' || saved.cardNames === 'hover') settings.cardNames = saved.cardNames;
     }
   } catch (e) { /* ignore */ }
   function saveSettings() { try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* ignore */ } }
@@ -39,6 +41,7 @@
   function applySettings() {
     root.classList.toggle('fx-nocrt', !settings.crt);
     root.classList.toggle('fx-still', !settings.motion);
+    root.dataset.names = settings.cardNames;
     if (bg.running !== undefined) bgKick();
   }
   function moving() { return settings.motion; }
@@ -134,7 +137,7 @@
     ['Feeding and Eating Disorders', '#8a5a2b', '⊕', 'Feeding'],
     ['Gender Dysphoria', '#6a4a7c', '⚥', 'Gender'],
     ['Neurocognitive Disorders', '#5e5a4a', '❖', 'Neurocognitive'],
-    ['Neurodevelopmental Disorders', '#4f6e3a', '✿', 'Neurodevelop.'],
+    ['Neurodevelopmental Disorders', '#4f6e3a', '✿', 'Neurodevelopmental'],
     ['Obsessive-Compulsive and Related Disorders', '#2b5557', '∞', 'Obsessive'],
     ['Paraphilic Disorders', '#7a3448', '☍', 'Paraphilic'],
     ['Personality Disorders', '#8a6a3a', '☥', 'Personality'],
@@ -295,6 +298,22 @@
     return null;
   }
   var STYLE_KNOWN = { linocut: 1, riso: 1, pastel: 1, rws: 1 };
+  // Which styles she may deal with (the ones she has opened). null: all of them.
+  ART.allowed = null;
+  function allowed(id) { return !ART.allowed || ART.allowed.indexOf(id) >= 0; }
+  // Another style's manifest, for a box or an opening, without switching to it.
+  var manCache = {};
+  function styleManifest(id) {
+    if (!manCache[id]) manCache[id] = (ART.ready || Promise.resolve()).then(function () { return getJSON(ART.base + id + '/manifest.json'); })
+      .then(normMan, function () { return null; });
+    return manCache[id];
+  }
+  function manUrl(man, key) {
+    if (!man || !key) return null;
+    var i = key.indexOf(':'), kind = key.slice(0, i), id = key.slice(i + 1);
+    if (kind === 'dx') { var d = man.dx[id]; return d ? artPath(typeof d === 'string' ? d : d.art) : null; }
+    return artPath(man.extras[id]);
+  }
   function applyRootStyle() {
     var m = ART.man && ART.meta;
     if (m) {
@@ -319,9 +338,15 @@
     ART.ready = getJSON(ART.base + 'styles.json').then(function (s) {
       var list = (s && Array.isArray(s.styles) ? s.styles : []).filter(function (x) { return x && typeof x.id === 'string' && /^[a-z0-9_-]+$/i.test(x.id); });
       if (!list.length) throw new Error('no styles');
+      // localhost only: ?unship=pastel,rws pretends those styles are not printed yet
+      if (isLocal()) {
+        var un = (new URLSearchParams(location.search).get('unship') || '').split(',');
+        list = list.filter(function (x) { return x.id === 'linocut' || un.indexOf(x.id) < 0; });
+      }
       ART.list = list;
       ART.def = styleMeta(s.default) ? s.default : list[0].id;
-      var want = styleMeta(settings.style) ? settings.style : ART.def;
+      // her preference stands, but only a deck she has opened is dealt
+      var want = styleMeta(settings.style) && allowed(settings.style) ? settings.style : ART.def;
       return useStyle(want).catch(function (e) {
         // the saved style may not be printed yet: fall back to the default
         if (want !== ART.def) return useStyle(ART.def);
@@ -351,6 +376,9 @@
     get styles() { return (ART.list || []).map(function (s) { return { id: s.id, name: s.name || s.id, blurb: s.blurb || '', ground: s.ground === 'light' ? 'light' : 'dark', accent: s.accent || '', sample: artPath(s.sample) }; }); },
     url: artUrl,
     title: function (dx) { var d = ART.man && ART.man.dx[dx]; return d && typeof d === 'object' && d.title ? String(d.title) : null; },
+    allow: function (ids) { ART.allowed = Array.isArray(ids) ? ids.slice() : null; },
+    allowed: allowed,
+    get shipped() { return (ART.list || []).map(function (s) { return s.id; }); },
     onChange: function (fn) { ART.listeners.push(fn); }
   };
 
@@ -360,55 +388,160 @@
     io = new IntersectionObserver(function (entries) {
       entries.forEach(function (e) {
         e.target.classList.toggle('on', e.isIntersecting);
-        if (e.isIntersecting && !e.target.__fitted) fitName(e.target);
+        if (e.isIntersecting && !e.target.__fitted) fitName(e.target);   // defined below; hoisted
       });
     }, { rootMargin: '40px' });
   }
 
-  var NAME_FLOOR = 10;
+  // Names are never shrunk to fit. The name has one size, set in CSS against a legible floor that
+  // follows the root font size (max(.75rem, …)); here we only ask whether the WHOLE name fits on
+  // this card at that size: no word wider than the banner, the banner no taller than NAME_ROOM of
+  // the card. If it fits, the card may show it (hover, focus, a held press, or "Always"); if not,
+  // the name goes to a caption line outside the card wherever the screen has one.
+  var NAME_ROOM = 0.6;
   function fitName(el) {
-    var n = el.querySelector('.tc-name');
-    if (!n || !n.textContent || !n.clientWidth) return;
+    var n = el.querySelector('.tc-name'), b = el.querySelector('.tc-banner');
+    if (!n || !b) return;
+    if (!n.textContent || !el.isConnected) { el.classList.remove('nm-fit'); return; }
+    var h = el.offsetHeight;
+    if (!h || !n.clientWidth) return;       // not laid out yet: try again when it is
     el.__fitted = true;
-    var em = parseFloat(getComputedStyle(el).fontSize) || 12;
-    n.classList.remove('f2', 'f3', 'f4', 'wrap', 'clamp');
-    n.style.fontSize = '';
-    n.style.webkitLineClamp = '';
-    var one = [1.3, 1.14, 1.02];
-    for (var i = 0; i < one.length; i++) {
-      n.style.fontSize = one[i] + 'em';
-      if (n.scrollWidth <= n.clientWidth + 1) return;
-    }
-    n.classList.add('wrap');
-    var maxLines = el.classList.contains('s-s') ? 3 : 2;
-    for (var size = 1.08; size >= 0.5; size -= 0.04) {
-      var px = size * em;
-      if (px < NAME_FLOOR) break;
-      n.style.fontSize = size.toFixed(2) + 'em';
-      var lines = Math.round(n.scrollHeight / (px * 1.12));
-      if (lines <= maxLines) {
-        n.classList.add('clamp');
-        n.style.webkitLineClamp = String(maxLines);
-        return;
-      }
-    }
-    n.style.fontSize = Math.max(NAME_FLOOR / em, 0.5).toFixed(2) + 'em';
-    n.classList.add('clamp');
-    n.style.webkitLineClamp = String(maxLines);
+    var ok = b.offsetHeight > 0 && n.scrollWidth <= n.clientWidth + 1 && b.offsetHeight <= h * NAME_ROOM;
+    el.classList.toggle('nm-fit', ok);
   }
-  function prefit(n, text) {
-    var L = text.length;
-    n.classList.remove('f2', 'f3', 'f4', 'wrap');
-    if (L <= 13) return;
-    if (L <= 16) n.classList.add('f2');
-    else if (L <= 19) n.classList.add('f3');
-    else { n.classList.add('wrap'); if (L > 30) n.classList.add('f4'); }
+  var ro = null;
+  if ('ResizeObserver' in window) ro = new ResizeObserver(function (es) { es.forEach(function (e) { fitName(e.target); }); });
+  function refitAll() {
+    var all = doc.querySelectorAll('.tcard');
+    for (var i = 0; i < all.length; i++) { all[i].__fitted = false; fitName(all[i]); }
   }
-  if (doc.fonts && doc.fonts.ready) {
-    doc.fonts.ready.then(function () {
-      var all = doc.querySelectorAll('.tcard');
-      for (var i = 0; i < all.length; i++) { all[i].__fitted = false; if (all[i].classList.contains('on') || !io) fitName(all[i]); }
+  if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(refitAll);
+  var refitT = 0;
+  addEventListener('resize', function () { clearTimeout(refitT); refitT = setTimeout(refitAll, 120); });
+
+  // ── names on demand: hover (with intent), keyboard focus, a held press ──
+  // Delegated once for every card. A card says what happened with a bubbling 'tc-name' event
+  // ({on, via, fit, name}) so a screen's caption line can carry the name when the card cannot.
+  var PEEK_DELAY = 150, HOLD_MS = 380;
+  var peek = { el: null, via: null, timer: 0, hover: null, hold: null };
+  function nameOf(c) { return c && c.__name || ''; }
+  function canPeek(c) {
+    return !!c && !!c.__name && !c.classList.contains('locked') && !c.classList.contains('is-down') &&
+      !c.classList.contains('nm-never') && !c.classList.contains('nm-tap') && !c.__dismissed;
+  }
+  function tell(c, on, via) {
+    try { c.dispatchEvent(new CustomEvent('tc-name', { bubbles: true, detail: { on: on, via: via, fit: c.classList.contains('nm-fit'), name: nameOf(c), cat: c.__cat || '' } })); } catch (e) { /* ignore */ }
+  }
+  function peekOn(c, via) {
+    if (peek.el && peek.el !== c) peekOff(peek.el);
+    if (!c.__fitted) fitName(c);
+    peek.el = c; peek.via = via;
+    c.classList.add('name-on');
+    tell(c, true, via);
+  }
+  function peekOff(c) {
+    if (!c) return;
+    c.classList.remove('name-on');
+    if (peek.el === c) { peek.el = null; peek.via = null; }
+    tell(c, false, null);
+  }
+  function cardIn(t) {
+    if (!t || !t.closest) return null;
+    var c = t.closest('.tcard');
+    if (c) return c;
+    // a focusable wrapper around one card (a lay card, a node, a strip button)
+    var inner = t.querySelectorAll ? t.querySelectorAll('.tcard') : [];
+    return inner.length === 1 ? inner[0] : null;
+  }
+  doc.addEventListener('pointerover', function (e) {
+    if (e.pointerType !== 'mouse') return;
+    var c = e.target.closest && e.target.closest('.tcard');
+    if (c === peek.hover) return;
+    clearTimeout(peek.timer);
+    if (peek.hover && peek.via === 'hover') peekOff(peek.hover);
+    peek.hover = c;
+    if (!canPeek(c)) return;
+    peek.timer = setTimeout(function () { if (peek.hover === c && canPeek(c)) peekOn(c, 'hover'); }, PEEK_DELAY);
+  }, true);
+  doc.addEventListener('pointerout', function (e) {
+    if (e.pointerType !== 'mouse' || !peek.hover) return;
+    if (e.relatedTarget && peek.hover.contains(e.relatedTarget)) return;
+    var c = peek.hover;
+    peek.hover = null;
+    clearTimeout(peek.timer);
+    c.__dismissed = false;
+    if (peek.via === 'hover' && peek.el === c) peekOff(c);
+  }, true);
+  doc.addEventListener('focusin', function (e) {
+    var t = e.target;
+    var vis = false;
+    try { vis = t.matches(':focus-visible'); } catch (x) { vis = true; }
+    if (!vis) return;
+    var c = cardIn(t);
+    if (canPeek(c)) peekOn(c, 'focus');
+  });
+  doc.addEventListener('focusout', function (e) {
+    var c = cardIn(e.target);
+    if (c) { c.__dismissed = false; if (peek.el === c && peek.via === 'focus') peekOff(c); }
+  });
+  doc.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !peek.el) return;
+    var c = peek.el;
+    c.__dismissed = true;          // stays down until the pointer or focus leaves
+    peekOff(c);
+  }, true);
+  // touch and pen: press and hold peeks; the name leaves with the finger
+  doc.addEventListener('pointerdown', function (e) {
+    if (e.pointerType === 'mouse') return;
+    var c = e.target.closest && e.target.closest('.tcard');
+    if (!canPeek(c)) return;
+    var st = { c: c, x: e.clientX, y: e.clientY, id: e.pointerId, on: false };
+    st.t = setTimeout(function () { if (peek.hold === st) { st.on = true; c.__heldAt = Date.now(); peekOn(c, 'hold'); } }, HOLD_MS);
+    peek.hold = st;
+  }, true);
+  function holdEnd(e, moved) {
+    var st = peek.hold;
+    if (!st || e.pointerId !== st.id) return;
+    if (moved && Math.hypot(e.clientX - st.x, e.clientY - st.y) < 10) return;
+    clearTimeout(st.t);
+    peek.hold = null;
+    if (st.on) { st.c.__heldAt = Date.now(); peekOff(st.c); }
+  }
+  doc.addEventListener('pointermove', function (e) { holdEnd(e, true); }, true);
+  doc.addEventListener('pointerup', function (e) { holdEnd(e, false); }, true);
+  doc.addEventListener('pointercancel', function (e) { holdEnd(e, false); }, true);
+  // a held press is a look, not a tap: swallow the click (and the long-press menu) that follows it
+  function wasHeld(t) {
+    var c = t && t.closest ? (t.closest('.tcard') || cardIn(t)) : null;
+    if (!c || !c.__heldAt || Date.now() - c.__heldAt > 900) return false;
+    c.__heldAt = 0;
+    return true;
+  }
+  doc.addEventListener('click', function (e) { if (wasHeld(e.target)) { e.stopPropagation(); e.preventDefault(); } }, true);
+  doc.addEventListener('contextmenu', function (e) { if (e.target.closest && e.target.closest('.tcard')) e.preventDefault(); }, true);
+
+  // A caption line outside the card: plain type on the cloth, a reserved height so nothing moves.
+  // It carries the name of whichever card in `scope` is held, focused, or hovered without room on
+  // the card; set(name) pins one (the selected card) until set(null).
+  function nameLine(scope, o) {
+    o = o || {};
+    var line = mk('p', 'fx-nameline' + (o.cls ? ' ' + o.cls : ''));
+    line.setAttribute('aria-hidden', 'true');
+    var pinned = null, live = null;
+    function show() {
+      var t = live || pinned;
+      if (t) { line.textContent = t; line.classList.add('on'); }
+      else line.classList.remove('on');
+    }
+    scope.addEventListener('tc-name', function (e) {
+      var d = e.detail;
+      // a held press or keyboard focus always says it here (a thumb covers the card's foot);
+      // a hover or a tap only when the card itself has no room for the whole name
+      if (d.on && (d.via === 'hold' || d.via === 'focus' || !d.fit)) live = d.name; else if (!d.on) live = null;
+      show();
     });
+    line.set = function (t) { pinned = t || null; show(); return line; };
+    return line;
   }
 
   // ── images that wait for themselves: procedural stays until art arrives ─
@@ -501,14 +634,24 @@
       }
     }
 
-    var name = String(opts.name || '');
+    // secret: a card whose name would answer an open puzzle. No name anywhere in the DOM.
+    var secret = !!opts.secret;
+    var name = secret ? '' : String(opts.name || '');
     nameEl.textContent = name.replace(/\//g, '/​');
-    prefit(nameEl, name);
+    el.__name = name; el.__cat = ch.short;
     if (opts.title) titleEl.textContent = opts.title;
     var locked = !!opts.locked;
     if (locked) el.classList.add('locked');
+    // names: 'hover' (the default, or "Always" from the setting), 'show' (the name is the point:
+    // a reveal, a result), 'tap' (the lifted card: named on the first tap), 'never'
+    var names = opts.names === 'show' || opts.names === 'tap' || opts.names === 'never' ? opts.names : 'hover';
+    if (secret || locked) names = 'never';
+    el.classList.add('nm-' + names);
+    // the banner is drawn, never read twice: the card's own label carries the name
+    banner.setAttribute('aria-hidden', 'true');
+    if (!opts.interactive) el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', locked ? 'Unknown card' : secret ? (ch.index ? ch.numeral + ', ' + ch.short : 'A card') : (name + (opts.title ? ', ' + opts.title : '') + (ch.index ? ' (' + ch.short + ')' : '')));
     buildBack(opts.back, locked);
-    el.setAttribute('aria-label', locked ? 'Unknown card' : (name + (opts.title ? ', ' + opts.title : '') + (ch.index ? ' (' + ch.short + ')' : '')));
     if (opts.faceDown && !locked) el.classList.add('is-down');
 
     var edition = 'plain';
@@ -589,7 +732,7 @@
     el.__restyle = function (snap) {
       var url = explicitArt || artUrl(artKey);
       setFace(url, explicitStyle || (explicitArt ? ART.id : styleFor(artKey)), snap);
-      setBack(opts.noBackArt ? null : artUrl('extra:card_back'));
+      setBack(opts.noBackArt ? null : opts.backArt || artUrl('extra:card_back'));
       if (artKey && artKey.indexOf('dx:') === 0 && !opts.title) {
         var t = artApi.title(artKey.slice(3));
         titleEl.textContent = t || '';
@@ -608,7 +751,10 @@
       el.setAttribute('role', 'button');
       bindTilt(el);
     }
+    // the lifted card: the first tap (or Enter) names it; the next turns it
+    el.showName = function (on) { el.classList.toggle('name-on', on !== false); tell(el, on !== false, 'tap'); return el; };
     if (io) io.observe(el); else el.classList.add('on');
+    if (ro) ro.observe(el);
     return el;
   }
 
@@ -1439,6 +1585,7 @@
     opts.faceDown = tier !== 'upgrade';
     opts.interactive = false;
     opts.eager = true;
+    if (opts.names !== 'never') opts.names = 'show';   // she has just named it
     if (from) opts.edition = from;
     var wasLocked = !!opts.locked;
     var ov = mk('div', 'fx-reveal t-' + tier, doc.body);
@@ -1479,7 +1626,15 @@
     doc.addEventListener('keydown', onKey, true);
     revealOpen = { el: ov, dismiss: dismiss };
     function setReady() { if (ready) return; ready = true; ov.classList.add('ready'); }
-    function showCap() { if (cap) cap.classList.add('shown'); }
+    function showCap() {
+      // a name too long for the card at her text size is said under it instead
+      fitName(c);
+      if (c.__name && !c.classList.contains('nm-fit')) {
+        if (!cap) { cap = mk('div', 'fx-reveal-cap plate', ov); ov.insertBefore(cap, hint); }
+        var nm = mk('p', 'nm'); nm.textContent = c.__name; cap.insertBefore(nm, cap.firstChild);
+      }
+      if (cap) cap.classList.add('shown');
+    }
     var artWait = Promise.race([c.__artReady, wait(1400)]);
 
     var still = !moving();
@@ -1597,6 +1752,10 @@
     var opts = {};
     for (var k in cardOpts) opts[k] = cardOpts[k];
     opts.size = 'l'; opts.interactive = false; opts.eager = true; opts.faceDown = false;
+    // Art first: she can guess before she looks. "Always" skips the guess.
+    var guessing = settings.cardNames !== 'always' && !opts.locked && !!opts.name;
+    opts.names = guessing ? 'tap' : 'show';
+    var named = !guessing;
     var ov = mk('div', 'fx-lift', doc.body);
     ov.setAttribute('role', 'dialog');
     ov.setAttribute('aria-modal', 'true');
@@ -1606,8 +1765,20 @@
     c.tabIndex = 0;
     c.setAttribute('role', 'button');
     stage.appendChild(c);
+    // the name, when it is too long for the card at her text size
+    var nameCap = nameLine(ov, { cls: 'fx-lift-name' });
+    ov.appendChild(nameCap);
+    var turnHint = o.hint || 'Tap the card to turn it.';
     var hint = mk('p', 'fx-lift-hint', ov);
-    hint.textContent = o.hint || 'Tap the card to turn it.';
+    hint.textContent = guessing ? 'Tap the card.' : turnHint;
+    function nameIt() {
+      named = true;
+      c.showName(true);
+      hint.textContent = turnHint;
+      if (!c.classList.contains('nm-fit')) nameCap.set(c.__name);
+      sfx('tap');
+    }
+    function act() { if (!named) nameIt(); else turn(c); }
     // optional lines under the hint: what the card's marks mean
     (o.notes || []).forEach(function (t) { var n = mk('p', 'fx-lift-note', ov); n.textContent = t; ov.insertBefore(n, hint); });
     var row = mk('div', 'fx-lift-row', ov);
@@ -1648,8 +1819,8 @@
       if (e.detail.down) { foilDetach(c); c.style.setProperty('--rx', '0deg'); c.style.setProperty('--ry', '0deg'); }
       else setTimeout(function () { if (!c.classList.contains('is-down') && liftOpen && liftOpen.el === ov) foilAttach(c); }, moving() ? 260 : 0);
     });
-    c.addEventListener('click', function (e) { e.stopPropagation(); turn(c); });
-    c.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); turn(c); } });
+    c.addEventListener('click', function (e) { e.stopPropagation(); act(); });
+    c.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); act(); } });
 
     var closed = false;
     function close(now) {
@@ -1702,6 +1873,7 @@
       Promise.race([c.__artReady, wait(900)]).then(function () { if (!closed) foilAttach(c, { instant: true }); });
     }
     c.focus({ preventScroll: true });
+    if (named) requestAnimationFrame(function () { fitName(c); if (!c.classList.contains('nm-fit')) nameCap.set(c.__name); });
     return liftOpen;
   }
 
@@ -1716,7 +1888,7 @@
     var opts = {};
     for (var k in cardOpts) opts[k] = cardOpts[k];
     var mark = o.mark === 'sealed' ? 'sealed' : 'mended';
-    opts.size = 'l'; opts.faceDown = false; opts.interactive = false; opts.eager = true;
+    opts.size = 'l'; opts.faceDown = false; opts.interactive = false; opts.eager = true; opts.names = 'show';
     opts[mark] = false;
     var ov = mk('div', 'fx-reveal t-return fx-mark m-' + mark, doc.body);
     ov.setAttribute('role', 'dialog');
@@ -1825,7 +1997,7 @@
   }
   var switching = false;
   function setStyle(id) {
-    if (switching || !styleMeta(id)) return Promise.resolve(false);
+    if (switching || !styleMeta(id) || !allowed(id)) return Promise.resolve(false);
     if (id === ART.id && ART.man) { settings.style = id; saveSettings(); return Promise.resolve(true); }
     switching = true;
     var prev = { id: ART.id, meta: ART.meta, man: ART.man };
@@ -1893,7 +2065,10 @@
     function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(null); } }
     doc.addEventListener('keydown', onKey, true);
     var cards = [];
-    styles.forEach(function (s) {
+    // three states: in use, earned (opened: selectable), sealed (a box with its objective and progress)
+    var goals = o.goals || [];
+    var closedGoal = function (id) { return goals.filter(function (g) { return g.style === id && g.state !== 'opened'; })[0]; };
+    styles.filter(function (s) { return allowed(s.id) && !closedGoal(s.id); }).forEach(function (s) {
       var b = mk('button', 'fx-style-opt' + (s.id === ART.id ? ' on' : ''), grid);
       b.type = 'button';
       b.setAttribute('aria-pressed', s.id === ART.id ? 'true' : 'false');
@@ -1911,6 +2086,29 @@
         sfx('tap');
         if (moving()) { c.classList.add('lifted'); setTimeout(function () { close(s.id); }, 220); } else close(s.id);
       };
+      // an opened box can be watched again, only when asked
+      var won = goals.filter(function (g) { return g.style === s.id && g.state === 'opened'; })[0];
+      if (won && o.onWatch) {
+        var wa = mk('span', 'fx-watch', b); wa.setAttribute('role', 'button'); wa.tabIndex = 0; wa.textContent = 'Watch again';
+        var watch = function (e) { e.stopPropagation(); e.preventDefault(); close(null); o.onWatch(won); };
+        wa.onclick = watch;
+        wa.onkeydown = function (e) { if (e.key === 'Enter' || e.key === ' ') watch(e); };
+      }
+    });
+    goals.filter(function (g) { return g.state !== 'opened'; }).forEach(function (g) {
+      var waiting = g.state === 'waiting';
+      var b = mk(waiting ? 'button' : 'div', 'fx-style-opt boxed st-' + g.state, grid);
+      if (waiting) b.type = 'button';
+      var bx = deckBox({ style: g.style, state: g.state, size: 86 });
+      b.appendChild(bx);
+      var t = mk('span', 'fx-style-text', b);
+      var nm = mk('b', '', t); nm.textContent = g.name;
+      if (g.state === 'arriving') { var ar = mk('small', 'fx-style-in', t); ar.textContent = 'Arriving soon'; }
+      else if (g.state === 'sealed') { var rl = mk('span', '', t); rl.textContent = g.rule; t.appendChild(meter(g)); }
+      if (waiting) {
+        b.setAttribute('aria-label', g.name);
+        b.onclick = function () { close(null); if (o.onOpen) o.onOpen(g); };
+      }
     });
     var foot = mk('div', 'fx-chooser-foot', panel);
     var later = mk('button', 'btn ghost', foot);
@@ -1923,16 +2121,276 @@
     return p;
   }
 
+  // ── earned decks: the tuck box, its progress, and the opening ───────────
+  // Each style's box is printed in that style's own stock and card back (its art when the style has
+  // shipped, else a woodcut pattern in its ink), tied with a paper band and sealed in red wax.
+  var BOX_LOOK = {
+    linocut: { stock: '#141a40', ink: '#d8b45a', band: '#efe0b4' },
+    riso:    { stock: '#efe5d2', ink: '#d4483f', band: '#1d5a5a' },
+    rws:     { stock: '#f4efe2', ink: '#1a1714', band: '#c9a227' },
+    pastel:  { stock: '#2a2521', ink: '#e2b6a8', band: '#efe6d6' }
+  };
+  function deckBox(o) {
+    o = o || {};
+    var look = BOX_LOOK[o.style] || BOX_LOOK.linocut;
+    var el = mk('div', 'fx-box st-' + (o.state || 'sealed'));
+    el.style.setProperty('--bw', (o.size || 90) + 'px');
+    el.style.setProperty('--box-stock', look.stock);
+    el.style.setProperty('--box-ink', look.ink);
+    el.style.setProperty('--box-band', look.band);
+    el.dataset.style = o.style || '';
+    el.setAttribute('aria-hidden', 'true');
+    var body = mk('div', 'fx-box-body', el);
+    mk('i', 'fx-box-shadow', el);
+    var back = mk('div', 'fx-box-face b-back', body);
+    var side = mk('div', 'fx-box-face b-side', body);
+    var front = mk('div', 'fx-box-face b-front', body);
+    var lid = mk('div', 'fx-box-lid', body);
+    mk('div', 'fx-box-face b-top', lid);
+    mk('div', 'fx-box-face b-flap', lid);
+    var printed = mk('div', 'fx-box-print', front);
+    var band = mk('div', 'fx-box-band', front);
+    var seal = mk('div', 'fx-box-seal', front);
+    mk('i', 'half l', seal); mk('i', 'half r', seal);
+    mk('b', '', seal).textContent = '✦';
+    // the crack that grows while she presses
+    var crack = doc.createElementNS(SVGNS, 'svg');
+    crack.setAttribute('class', 'fx-box-crack'); crack.setAttribute('viewBox', '0 0 40 40');
+    crack.innerHTML = '<path d="M20 2 L17 11 L23 17 L18 25 L22 31 L19 38" pathLength="1"/>';
+    seal.appendChild(crack);
+    if (o.style) {
+      styleManifest(o.style).then(function (man) {
+        var u = manUrl(man, 'extra:card_back');
+        if (u) { var im = softImg(u, 'fx-box-art', true); printed.appendChild(im); }
+      });
+    }
+    el.__parts = { body: body, front: front, lid: lid, band: band, seal: seal, crack: crack, back: back, side: side };
+    return el;
+  }
+
+  // Progress as a shape, not a sentence: 19 chapter pips, 5 holo diamonds, one Grand Rounds seal.
+  // fillFrom: how many she had already seen; the rest fill in, one by one, small.
+  function meter(g, o) {
+    o = o || {};
+    var el = mk('span', 'fx-meter m-' + g.meter);
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', g.have + ' of ' + g.need);
+    var n = g.need, fresh = [];
+    var from = o.fillFrom == null ? g.have : Math.min(o.fillFrom, g.have);
+    var filled = [];
+    if (g.meter === 'pips' && g.held) filled = g.held.slice(0, n);
+    else for (var i = 0; i < n; i++) filled.push(i < g.have);
+    // which filled pips are the new ones: the last (have - from) of them
+    var newCount = g.have - from, idx = [];
+    filled.forEach(function (f, i) { if (f) idx.push(i); });
+    var newSet = idx.slice(idx.length - newCount);
+    filled.forEach(function (f, i) {
+      var p = mk('i', f ? 'on' : '', el);
+      if (g.meter === 'pips') {
+        var ch = chapterList[i];
+        if (ch) p.style.setProperty('--pip', ch.light);
+      }
+      if (f && newSet.indexOf(i) >= 0) { p.classList.add('fresh'); fresh.push(p); }
+    });
+    el.fill = function (delay) {
+      fresh.forEach(function (p, k) {
+        setTimeout(function () {
+          p.classList.add('filling');
+          if (k < 3) sfx('tap');
+        }, (delay || 0) + k * 220);
+      });
+      return wait((delay || 0) + fresh.length * 220 + 300);
+    };
+    if (!o.fillFrom && o.fillFrom !== 0) fresh.forEach(function (p) { p.classList.add('filling'); });
+    return el;
+  }
+
+  // The box arrives and sets down with weight, then waits.
+  function boxArrive(el) {
+    el.classList.remove('pre-arrive');
+    if (!moving()) { return anim(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-out', fill: 'backwards' }); }
+    var b = el.__parts.body, sh = el.querySelector('.fx-box-shadow');
+    if (sh) anim(sh, [{ opacity: 0, transform: 'scale(.5)' }, { opacity: 0.2, transform: 'scale(.7)', offset: 0.6 }, { opacity: 1, transform: 'none' }], { duration: 620, easing: 'ease-in' });
+    var p = anim(el, [{ transform: 'translateY(-70px) rotate(-4deg)', opacity: 0 }, { opacity: 1, offset: 0.3 }, { transform: 'translateY(0) rotate(0deg)', opacity: 1, offset: 0.78 }, { transform: 'translateY(-3px)' , offset: 0.88 }, { transform: 'none' }], { duration: 640, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'backwards' });
+    setTimeout(function () { sfx('step'); }, 500);
+    return p;
+  }
+
+  // ── the opening ─────────────────────────────────────────────────────────
+  // o: { style, name, cards: [{dx, name, cat, edition, secret}], preview, auto, at: 'settled',
+  //      onOpened(), onUse(), onKeep() }. Resolves 'use' | 'keep'.
+  // Beats (motion on): she breaks the seal (press and hold, drag across, or tap; it gives under her
+  // finger) · wax cracks (0) · band slides (350) · lid lifts (700) · a held beat of dark (1250) ·
+  // cards rise out of the box (1900) and fan face down (2600) · they turn left to right, quickening
+  // (3400, 3920, 4360, 4720, then the last held a little longer at 5150) · a low chord (5650) · two choices (6150).
+  var unboxOpen = null;
+  function unbox(o) {
+    o = o || {};
+    if (unboxOpen) unboxOpen.close();
+    var ov = mk('div', 'fx-unbox', doc.body);
+    ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', o.name || 'Deck');
+    mk('div', 'fx-unbox-lamp', ov);
+    var dark = mk('div', 'fx-unbox-dark', ov);
+    var title = mk('h3', 'fx-unbox-name', ov); title.textContent = o.name || '';
+    var stage = mk('div', 'fx-unbox-stage', ov);
+    var box = deckBox({ style: o.style, state: 'waiting', size: Math.round(Math.min(innerWidth * 0.5, 200, innerHeight * 0.26)) });
+    box.classList.add('big');
+    stage.style.setProperty('--bh', Math.round(Math.min(innerWidth * 0.5, 200, innerHeight * 0.26) * 1.43) + 'px');
+    stage.appendChild(box);
+    var fan = mk('div', 'fx-unbox-fan', stage);
+    var row = mk('div', 'fx-unbox-row', ov);
+    var useB = mk('button', 'btn primary', row); useB.type = 'button'; useB.textContent = 'Use this deck';
+    var keepB = mk('button', 'btn ghost', row); keepB.type = 'button'; keepB.textContent = 'Keep the current one';
+    var P = box.__parts;
+    var resolveFn, p = new Promise(function (r) { resolveFn = r; });
+    var broken = false, settled = false, closed = false, timers = [];
+    var later = function (ms, fn) { timers.push(setTimeout(function () { if (!settled && !closed) fn(); }, ms)); };
+
+    // her cards, printed in the new style, face down in its back
+    var cards = [], manP = styleManifest(o.style);
+    var N = Math.min(5, (o.cards || []).length);
+    var angles = [-16, -8, 0, 8, 16].slice(0, N);
+    (o.cards || []).slice(0, N).forEach(function (cd, i) {
+      var c = card({ name: cd.name, cat: cd.cat, edition: cd.edition || 'plain', size: 's', faceDown: true, quiet: true, eager: true, secret: !!cd.secret, names: cd.secret ? 'never' : 'hover', noBackArt: true, style: o.style });
+      var slot = mk('div', 'fx-unbox-slot', fan);
+      slot.style.setProperty('--a', angles[i] + 'deg');
+      slot.style.setProperty('--x', ((i - (N - 1) / 2) * 1) + '');
+      slot.style.setProperty('--y', Math.abs(i - (N - 1) / 2) * Math.abs(i - (N - 1) / 2) + '');
+      slot.appendChild(c);
+      cards.push(c);
+    });
+    manP.then(function (man) {
+      var back = manUrl(man, 'extra:card_back');
+      (o.cards || []).slice(0, N).forEach(function (cd, i) {
+        var u = manUrl(man, 'dx:' + cd.dx);
+        if (u) cards[i].setArt(u);
+        if (back) { cards[i].__parts.back.style.backgroundImage = 'url("' + back + '")'; cards[i].classList.add('ub-back'); }
+      });
+    });
+
+    function settle() {
+      if (settled) return;
+      settled = true;
+      timers.forEach(clearTimeout);
+      ov.getAnimations({ subtree: true }).forEach(function (a) { try { a.finish(); } catch (e) { /* ignore */ } });
+      ov.classList.add('broken', 'banded', 'lidded', 'risen', 'fanned', 'done');
+      ov.classList.remove('dim');
+      cards.forEach(function (c) { c.classList.remove('is-down'); });
+      if (o.onOpened && !o.preview) o.onOpened();
+      ov.classList.add('choose');
+      useB.focus({ preventScroll: true });
+    }
+    function close(how) {
+      if (closed) return;
+      closed = true;
+      timers.forEach(clearTimeout);
+      doc.removeEventListener('keydown', onKey, true);
+      if (unboxOpen && unboxOpen.el === ov) unboxOpen = null;
+      (moving() ? anim(ov, [{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: 'ease-in', fill: 'forwards' }) : Promise.resolve()).then(function () { ov.remove(); });
+      resolveFn(how || 'keep');
+    }
+
+    // the sequence once the seal gives
+    var brokeAt = 0;
+    function run() {
+      if (broken) return;
+      broken = true; brokeAt = Date.now();
+      box.classList.remove('pressing');
+      var still = !moving();
+      ov.classList.add('broken');
+      sfx('flip'); setTimeout(function () { sfx('knock'); }, 60);            // the wax cracks
+      if (still) {
+        // the same beats as cross-fades
+        later(300, function () { ov.classList.add('banded', 'lidded'); });
+        later(800, function () { ov.classList.add('dim'); });
+        later(1400, function () { ov.classList.remove('dim'); ov.classList.add('risen', 'fanned'); sfx('deal'); });
+        var tt = [2000, 2450, 2850, 3200, 3650];
+        cards.forEach(function (c, i) { later(tt[i], function () { c.classList.remove('is-down'); sfx(i === cards.length - 1 ? 'chord' : 'knock'); }); });
+        later((tt[cards.length - 1] || 2000) + 500, settle);
+        return;
+      }
+      later(350, function () { ov.classList.add('banded'); sfx('lift'); });          // paper slide
+      later(700, function () { ov.classList.add('lidded'); sfx('deal'); });          // the lid lifts
+      later(1250, function () { ov.classList.add('dim'); });                         // a held beat of dark
+      later(1900, function () { ov.classList.add('risen'); sfx('lift'); });          // they rise
+      later(2600, function () { ov.classList.remove('dim'); ov.classList.add('fanned'); sfx('deal'); });
+      var times = [3400, 3920, 4360, 4720, 5150];                                     // quickening, the last held
+      cards.forEach(function (c, i) {
+        var last = i === cards.length - 1;
+        later(times[i] || 3150, function () {
+          turn(c, { silent: true });
+          sfx('flip');
+          later(last ? 380 : 260, function () { sfx('knock'); });
+        });
+      });
+      later(5650, function () { sfx('chord'); });
+      later(6150, settle);
+    }
+
+    // the seal answers her touch: it gives under a press; a hold cracks it; a drag across breaks it
+    var press = null;
+    function down(e) {
+      if (broken) return;
+      e.preventDefault();
+      box.classList.add('pressing');
+      press = { x: e.clientX, y: e.clientY, t: Date.now(), id: e.pointerId };
+      press.timer = setTimeout(function () { if (press) { press = null; run(); } }, 650);
+    }
+    function move(e) {
+      if (!press || e.pointerId !== press.id) return;
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 28) { clearTimeout(press.timer); press = null; run(); }
+    }
+    function up(e) {
+      if (!press || e.pointerId !== press.id) return;
+      clearTimeout(press.timer); press = null;
+      // a tap works too: the seal is pressed for a moment, then gives
+      setTimeout(run, moving() ? 120 : 0);
+    }
+    box.addEventListener('pointerdown', down);
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', function (e) { if (press && e.pointerId === press.id) { clearTimeout(press.timer); press = null; box.classList.remove('pressing'); } });
+    box.tabIndex = 0; box.setAttribute('role', 'button'); box.setAttribute('aria-label', o.name || 'Deck');
+    box.removeAttribute('aria-hidden');
+
+    // never trapped: once it has begun, a tap anywhere jumps to the fanned cards
+    ov.addEventListener('click', function (e) {
+      if (!broken || settled) return;
+      if (row.contains(e.target)) return;
+      if (Date.now() - brokeAt < 600) return;   // the click that came with breaking the seal
+
+      settle();
+    });
+    function onKey(e) {
+      if (e.key === 'Escape') { e.preventDefault(); if (!broken) close('keep'); else if (!settled) settle(); else close('keep'); }
+      else if ((e.key === 'Enter' || e.key === ' ') && !broken && doc.activeElement === box) { e.preventDefault(); run(); }
+    }
+    doc.addEventListener('keydown', onKey, true);
+    useB.onclick = function (e) { e.stopPropagation(); sfx('tap'); close('use'); if (o.onUse && !o.preview) o.onUse(); };
+    keepB.onclick = function (e) { e.stopPropagation(); sfx('tap'); close('keep'); };
+
+    // it arrives, sets down, and waits for her
+    if (moving()) anim(ov, [{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: 'ease-out' });
+    boxArrive(box);
+    setTimeout(function () { try { box.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 50);
+    if (o.at === 'settled') { broken = true; settle(); }
+    else if (o.auto) setTimeout(run, 700);
+    unboxOpen = { el: ov, close: close, settle: settle, run: run };
+    return p;
+  }
+
   // ── public API ──────────────────────────────────────────────────────────
   var FX = {
     __inadle: true,
     init: init,
-    get settings() { return { crt: settings.crt, motion: settings.motion, sound: settings.sound, style: settings.style, styleOffered: settings.styleOffered }; },
+    get settings() { return { crt: settings.crt, motion: settings.motion, sound: settings.sound, style: settings.style, styleOffered: settings.styleOffered, cardNames: settings.cardNames }; },
     set: function (key, val) {
       if (!(key in settings)) return FX;
-      settings[key] = key === 'style' ? String(val || '') : !!val;
+      if (key === 'cardNames') settings.cardNames = val === 'always' ? 'always' : 'hover';
+      else settings[key] = key === 'style' ? String(val || '') : !!val;
       saveSettings();
       applySettings();
+      if (key === 'cardNames') refitAll();
       return FX;
     },
     setMood: setMood,
@@ -1940,6 +2398,13 @@
     chapter: chapter,
     chapters: chapterList,
     card: card,
+    nameLine: nameLine,
+    deckBox: deckBox,
+    meter: meter,
+    boxArrive: boxArrive,
+    unbox: unbox,
+    wasHeld: wasHeld,
+    refitNames: refitAll,
     turn: turn,
     pick: pick,
     reveal: reveal,

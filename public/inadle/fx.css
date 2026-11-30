@@ -73,7 +73,7 @@ body {
   background: var(--page);
   color: var(--parch);
   font-family: var(--font-body);
-  font-size: 18px;
+  font-size: 1.125rem;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -192,7 +192,7 @@ em, i { font-style: italic; }
 /* ── long-form reading ───────────────────────────────────────────────── */
 .scroll-text {
   font-family: var(--font-body);
-  font-size: 19px;
+  font-size: 1.1875rem;
   line-height: 1.5;
   color: var(--parch);
   background: rgba(13, 10, 8, .94);
@@ -223,7 +223,7 @@ em, i { font-style: italic; }
 
 /* ── forms and dialogs ───────────────────────────────────────────────── */
 input, select, textarea {
-  font-family: var(--font-body); font-size: 18px; line-height: 1.35; color: var(--parch-light);
+  font-family: var(--font-body); font-size: 1.125rem; line-height: 1.35; color: var(--parch-light);
   background: var(--ink-deep);
   border: 1.5px solid var(--ink-soft);
   border-radius: 4px;
@@ -565,7 +565,7 @@ html.fx-still .fx-grain { animation: none; }
 
 .tc-plate {
   position: absolute; top: .8em; left: 50%; transform: translateX(-50%);
-  min-width: 4.8em; height: 2.15em; padding: 0 .55em;
+  min-width: 4.8em; min-height: 2.15em; padding: .1em .55em;
   display: flex; align-items: center; justify-content: center; gap: .3em;
   background: var(--fx-tooth, none), var(--plate-bg);
   background-size: 120px 120px, auto;
@@ -576,34 +576,55 @@ html.fx-still .fx-grain { animation: none; }
   white-space: nowrap;
 }
 /* Roman numerals use the body face: Pirata One's blackletter V reads as a U ("XVI" looked like "XUI"). */
-.tc-num { font-family: var(--font-body); font-size: 1.35em; line-height: 1; letter-spacing: .06em; }
+.tc-num { font-family: var(--font-body); font-size: max(1.35em, .6875rem); line-height: 1; letter-spacing: .06em; }
 .tc-glyph { font-family: var(--font-glyph); font-size: 1.15em; line-height: 1; color: var(--suit); }
 .tcard[data-style="linocut"] .tc-glyph, .tcard[data-style="pastel"] .tc-glyph { color: var(--suit-light); }
 
-/* the name banner is always an opaque plate: never text on art */
+/* Art first. The name is a label laid over the foot of the picture, there only when asked for:
+   hover (after a short intent delay), keyboard focus, a held press, the "Always" setting, or where
+   the name is the point (a reveal). It is an opaque plate, never text on art, and it is never
+   shrunk or cut: one legible size (a floor that follows the root font size), wrapping to as many
+   lines as it needs. A name that does not fit whole (fx.js: fitName) is not shown on the card. */
 .tc-banner {
-  position: absolute; left: .6em; right: .6em; bottom: .85em;
-  min-height: 2.5em; padding: .3em .45em;
+  position: absolute; left: var(--art-inset); right: var(--art-inset); bottom: var(--art-inset);
+  padding: .35em .4em .4em;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: var(--banner-bg);
-  border: .12em solid var(--banner-edge);
-  border-radius: .4em;
-  box-shadow: 0 .2em .25em rgba(0,0,0,.45);
+  border-top: .12em solid var(--banner-edge);
+  border-radius: 0 0 .5em .5em;
+  box-shadow: 0 -.15em .3em rgba(0,0,0,.35);
   text-align: center;
+  opacity: 0; visibility: hidden; transform: translateY(.45em);
+  transition: opacity .18s ease-out, transform .18s ease-out, visibility 0s linear .18s;
+  pointer-events: none;
 }
 .tc-name {
   display: block; width: 100%;
   font-family: var(--font-body); color: var(--banner-ink);
-  font-size: 1.3em; line-height: 1.12; letter-spacing: .01em;
-  white-space: nowrap; overflow: hidden; text-overflow: clip;
+  font-size: max(.75rem, 1.1em); line-height: 1.15; letter-spacing: .01em;
+  white-space: normal; overflow: hidden; overflow-wrap: normal;
+  hyphens: auto; -webkit-hyphens: auto;
 }
-.tc-name.f2 { font-size: 1.14em; }
-.tc-name.f3 { font-size: 1.02em; }
-.tc-name.wrap { white-space: normal; font-size: 1.02em; line-height: 1.12; hyphens: manual; overflow-wrap: normal; }
-.tc-name.clamp { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
-.tc-name.wrap.f4 { font-size: .92em; }
-.tc-title { display: none; font-family: var(--font-body); font-style: italic; color: var(--banner-sub); font-size: .95em; line-height: 1.15; margin-top: .1em; }
+.tc-title { display: none; font-family: var(--font-body); font-style: italic; color: var(--banner-sub); font-size: max(.75rem, .95em); line-height: 1.15; margin-top: .1em; }
 .tcard.s-l .tc-title:not(:empty) { display: block; }
+.tcard.nm-fit.name-on:not(.nm-never) .tc-banner,
+.tcard.nm-fit.nm-show .tc-banner,
+html[data-names="always"] .tcard.nm-fit.nm-hover .tc-banner {
+  opacity: 1; visibility: visible; transform: none;
+  transition: opacity .18s ease-out, transform .18s ease-out, visibility 0s;
+}
+html.fx-still .tc-banner { transform: none; }
+
+/* the caption line outside a card: plain body type on the cloth, reserved height, a quiet fade */
+.fx-nameline {
+  margin: 0; min-height: calc(2 * 1.3em); width: 100%;
+  font-family: var(--font-body); font-size: max(1rem, 16px); line-height: 1.3; text-align: center;
+  color: var(--parch-light);
+  opacity: 0; transition: opacity .18s ease-out;
+  display: flex; align-items: flex-start; justify-content: center;
+}
+.fx-nameline.on { opacity: 1; }
+html.fx-still .fx-nameline { transition: none; }
 
 /* ── editions, legible in a still frame ── */
 /* plain: an honest printed card. Matte: ink rim, printed rules, no shine. */
@@ -635,7 +656,7 @@ html.fx-still .fx-grain { animation: none; }
 .tcard.ed-foil .tc-num, .tcard.ed-holo .tc-num { text-shadow: 0 .05em 0 rgba(255,246,214,.6), 0 -.04em 0 rgba(60,35,0,.35); }
 .tcard.ed-foil .tc-glyph { color: var(--metal-ink); opacity: .8; }
 .tcard.ed-foil .tc-banner, .tcard.ed-holo .tc-banner {
-  border-color: transparent;
+  border-top-color: transparent;
   background: linear-gradient(var(--banner-bg), var(--banner-bg)) padding-box, var(--metal) border-box;
 }
 /* holo: the one rainbow. A spectral rim and a pearl plate with a spectral edge. */
@@ -673,10 +694,10 @@ html.fx-still .fx-grain { animation: none; }
 .tc-wipe.to-foil { background: linear-gradient(90deg, rgba(255,246,214,0) 70%, rgba(255,246,214,.55) 97%, rgba(255,246,214,0)), var(--metal); mix-blend-mode: soft-light; }
 .tc-wipe.to-holo { background: var(--fx-glints, none) 0 0 / 3em 3em, linear-gradient(104deg, var(--spectrum)); mix-blend-mode: overlay; }
 
-/* xs: too small to read a name, so the card is numeral + glyph only */
-.tcard.s-xs .tc-banner, .tcard.s-xs .tc-corner { display: none; }
-.tcard.s-xs .tc-plate { min-width: 0; padding: 0 .45em; height: 2.6em; top: .6em; }
-.tcard.s-xs .tc-num { font-size: 2em; }
+/* xs: numeral only; a name shows only if the whole of it fits (fitName decides) */
+.tcard.s-xs .tc-corner { display: none; }
+.tcard.s-xs .tc-plate { min-width: 0; padding: 0 .45em; height: max(2.6em, 1rem); top: .6em; }
+.tcard.s-xs .tc-num { font-size: max(2em, .6875rem); }
 .tcard.s-xs .tc-glyph { display: none; }
 .tcard.s-xs .tc-face { border-width: max(2px, .3em); }
 
@@ -778,6 +799,7 @@ html.fx-still .fx-grain { animation: none; }
 .fx-reveal .tcard { z-index: 1; }
 .fx-reveal-cap { position: relative; z-index: 1; text-align: center; max-width: min(92vw, 460px); padding: 12px 18px; opacity: 0; transform: translateY(10px); transition: opacity .3s ease-out, transform .38s var(--ease-back); }
 .fx-reveal-cap.shown { opacity: 1; transform: none; }
+.fx-reveal-cap .nm { margin: 0 0 4px; font-family: var(--font-body); font-size: max(1.25rem, 20px); line-height: 1.2; color: var(--ink); }
 .fx-reveal-cap .cap { font-family: var(--font-title); font-size: 26px; line-height: 1.1; color: var(--ink); margin: 0; }
 .fx-reveal-cap .sub { font-family: var(--font-body); font-style: italic; font-size: 18px; line-height: 1.35; margin: 4px 0 0; color: #3a2a1a; }
 .fx-reveal-hint { position: relative; z-index: 1; font-family: var(--font-body); font-style: italic; font-size: 16px; color: var(--parch-dark); opacity: 0; transition: opacity .6s; }
@@ -788,6 +810,7 @@ html.fx-still .fx-grain { animation: none; }
 .fx-lift-stage { display: flex; justify-content: center; }
 .fx-lift .tcard { cursor: pointer; }
 .fx-lift .tcard:focus-visible { outline: none; }
+.fx-lift .fx-lift-name { max-width: min(92vw, 420px); font-size: max(1.125rem, 18px); }
 .fx-lift-hint { margin: 0; font-style: italic; font-size: 15px; color: var(--parch-dark); text-align: center; }
 .fx-lift-note { margin: 0; max-width: min(92vw, 420px); font-size: 16px; line-height: 1.35; color: var(--parch-light); text-align: center; }
 .fx-lift-row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
@@ -822,3 +845,122 @@ html.fx-still .tcard.lifted .tc-lift, html.fx-still .tcard.risen .tc-lift { tran
 html.fx-still .btn { transition: none; }
 html.fx-still .fx-soft { transition: none; }
 @media (prefers-reduced-motion: reduce) { .fx-soft { transition: none; } }
+
+/* the large card (reveal, lift): a name to read at arm's length, not a poster */
+.tcard.s-l .tc-name { font-size: max(.75rem, .92em); }
+
+/* ── earned decks: the tuck box ──────────────────────────────────────── */
+.fx-box { --bd: calc(var(--bw) * .27); position: relative; width: var(--bw); height: calc(var(--bw) * 1.43); perspective: calc(var(--bw) * 7); flex: none; }
+.fx-box-shadow { position: absolute; left: 4%; right: -10%; bottom: -9%; height: 16%; border-radius: 50%; background: radial-gradient(closest-side, rgba(0,0,0,.6), rgba(0,0,0,0)); pointer-events: none; }
+.fx-box-body { position: absolute; inset: 0; transform-style: preserve-3d; transform: rotateX(9deg) rotateY(-24deg); transition: transform .2s ease-out; }
+.fx-box-face { position: absolute; backface-visibility: hidden; -webkit-backface-visibility: hidden; background: var(--box-stock); box-shadow: inset 0 0 0 1px rgba(0,0,0,.35); }
+.b-front { inset: 0; transform: translateZ(calc(var(--bd) / 2)); border-radius: 2px; overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.4), inset 0 0 calc(var(--bw) * .12) rgba(0,0,0,.35); }
+.b-back { inset: 0; transform: rotateY(180deg) translateZ(calc(var(--bd) / 2)); }
+.b-side { top: 0; bottom: 0; width: var(--bd); left: calc(50% - var(--bd) / 2); transform: rotateY(90deg) translateZ(calc(var(--bw) / 2)); filter: brightness(.62);
+  background: linear-gradient(transparent 52%, var(--box-band) 52% 61%, transparent 61%), var(--box-stock); }
+.fx-box-lid { position: absolute; left: 0; top: 0; width: 100%; height: 0; transform-style: preserve-3d; transform-origin: 50% 0 calc(var(--bd) / -2); transition: transform .5s cubic-bezier(.3,.7,.3,1); }
+.b-top { left: 0; top: 0; width: 100%; height: var(--bd); transform-origin: 50% 0; transform: translateZ(calc(var(--bd) / 2)) rotateX(-90deg); filter: brightness(1.12); }
+.b-flap { left: 0; top: 0; width: 100%; height: calc(var(--bd) * .7); transform: translateZ(calc(var(--bd) / 2 + .5px)); border-radius: 0 0 40% 40% / 0 0 30% 30%; filter: brightness(.92);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.35), 0 2px 3px rgba(0,0,0,.35); }
+/* the style's own card back, printed on the box; a woodcut pattern in its ink until the art ships */
+.fx-box-print { position: absolute; inset: 7%; border: 1px solid var(--box-ink); border-radius: 2px;
+  background: radial-gradient(circle at 50% 38%, transparent 0 18%, var(--box-ink) 18.5% 19.5%, transparent 20%),
+    repeating-linear-gradient(45deg, transparent 0 7px, color-mix(in srgb, var(--box-ink) 45%, transparent) 7px 8px),
+    repeating-linear-gradient(-45deg, transparent 0 7px, color-mix(in srgb, var(--box-ink) 45%, transparent) 7px 8px); opacity: .9; overflow: hidden; }
+.fx-box-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* a paper band tied round it, and red wax over the knot */
+.fx-box-band { position: absolute; left: -2%; right: -2%; top: 52%; height: 9%; background: var(--box-band); box-shadow: 0 1px 2px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.25); transition: transform .45s cubic-bezier(.5,0,.6,1), opacity .45s; }
+.fx-box-seal { position: absolute; left: 50%; top: 56.5%; width: 30%; aspect-ratio: 1; transform: translate(-50%, -50%); display: grid; place-items: center; transition: transform .14s ease-out, filter .14s; cursor: pointer; }
+.fx-box-seal .half { position: absolute; inset: 0; border-radius: 47% 53% 50% 48% / 52% 46% 54% 48%;
+  background: radial-gradient(circle at 36% 30%, #d0574a 0%, #9e2a22 34%, #6e1610 70%, #4d0d09 100%);
+  box-shadow: inset 0 .1em .08em rgba(255,190,170,.35), inset 0 -.12em .14em rgba(30,0,0,.55), 0 2px 3px rgba(0,0,0,.5);
+  transition: transform .42s cubic-bezier(.4,0,.8,.6), opacity .42s; }
+.fx-box-seal .half.l { clip-path: polygon(0 0, 52% 0, 44% 28%, 57% 44%, 46% 62%, 55% 78%, 48% 100%, 0 100%); }
+.fx-box-seal .half.r { clip-path: polygon(52% 0, 100% 0, 100% 100%, 48% 100%, 55% 78%, 46% 62%, 57% 44%, 44% 28%); }
+.fx-box-seal b { position: relative; font-family: var(--font-glyph); font-weight: 400; font-size: calc(var(--bw) * .11); color: #5a0f0a; text-shadow: 0 1px 0 rgba(255,170,150,.35); transition: opacity .2s; }
+.fx-box-crack { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.fx-box-crack path { fill: none; stroke: #2a0604; stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset .3s ease-out; }
+/* states */
+.fx-box.st-sealed .fx-box-body { filter: saturate(.72) brightness(.82); }
+.fx-box.st-arriving .fx-box-body { filter: saturate(.5) brightness(.7); }
+.fx-box.st-arriving .fx-box-seal .half { background: radial-gradient(circle at 36% 30%, #8a7a70, #4a3d36); }
+.fx-box.st-opened .fx-box-seal, .fx-box.st-opened .fx-box-band { display: none; }
+.fx-box.st-opened .fx-box-lid { transform: rotateX(28deg); }
+/* the seal answers a press: it gives, darkens, and the crack grows while she holds */
+.fx-box.pressing .fx-box-seal { transform: translate(-50%, -48%) scale(.92); filter: brightness(.86); }
+.fx-box.pressing .fx-box-crack path { transition: stroke-dashoffset .65s linear; stroke-dashoffset: 0; }
+@media (hover: hover) { .fx-box.st-waiting:hover .fx-box-body { transform: rotateX(9deg) rotateY(-18deg) translateY(-2px); } }
+
+/* ── progress, as a shape ── */
+.fx-meter { display: inline-flex; flex-wrap: wrap; gap: 3px; align-items: center; justify-content: center; }
+.fx-meter i { display: block; transition: background-color .22s ease-out, transform .22s ease-out, box-shadow .22s; }
+.fx-meter.m-pips i { width: 7px; height: 11px; border-radius: 1px; box-shadow: inset 0 0 0 1px rgba(201,162,39,.45); }
+.fx-meter.m-pips i.on { background: var(--pip, var(--gold)); box-shadow: inset 0 0 0 1px rgba(0,0,0,.35); }
+.fx-meter.m-diamonds { gap: 7px; }
+.fx-meter.m-diamonds i { width: 10px; height: 10px; transform: rotate(45deg); box-shadow: inset 0 0 0 1.5px rgba(201,162,39,.5); }
+.fx-meter.m-diamonds i.on { background: conic-gradient(from 200deg, var(--spectrum)); box-shadow: inset 0 0 0 1px rgba(0,0,0,.35); }
+.fx-meter.m-seal i { width: 18px; height: 18px; border-radius: 47% 53% 50% 48% / 52% 46% 54% 48%; box-shadow: inset 0 0 0 1.5px rgba(201,162,39,.5); }
+.fx-meter.m-seal i.on { background: radial-gradient(circle at 36% 30%, #d0574a 0%, #9e2a22 40%, #5d110c 100%); box-shadow: 0 1px 2px rgba(0,0,0,.5); }
+/* a new pip: empty until its moment, then it fills, small */
+.fx-meter i.on.fresh:not(.filling) { background: transparent; box-shadow: inset 0 0 0 1px rgba(201,162,39,.45); }
+.fx-meter i.fresh.filling { animation: pip-fill .32s ease-out; }
+.fx-meter.m-diamonds i.fresh.filling { animation: pip-fill-d .32s ease-out; }
+@keyframes pip-fill { from { transform: scale(.4); } to { transform: none; } }
+@keyframes pip-fill-d { from { transform: rotate(45deg) scale(.4); } to { transform: rotate(45deg); } }
+html.fx-still .fx-meter i { animation: none !important; }
+
+/* ── the opening ── */
+.fx-unbox { position: fixed; inset: 0; z-index: 9100; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  padding: max(20px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom)); overflow: hidden;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,.012) 0 1px, transparent 1px 3px), radial-gradient(110% 80% at 50% 42%, #3b1717 0%, #220e0e 50%, #0b0505 100%); }
+.fx-unbox-lamp { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(40% 32% at 50% 44%, rgba(255,214,150,.13), rgba(255,214,150,0) 72%); transition: opacity .6s ease; }
+.fx-unbox-dark { position: absolute; inset: 0; pointer-events: none; background: #050202; opacity: 0; transition: opacity .55s ease-in-out; }
+.fx-unbox.dim .fx-unbox-dark { opacity: .72; }
+.fx-unbox-name { position: relative; z-index: 2; margin: 0; font-size: clamp(26px, 7vw, 34px); color: var(--gold-light); text-shadow: 0 2px 0 var(--ink-deep); }
+.fx-unbox-stage { --cw: min(19.5vw, 150px, 17vh); position: relative; z-index: 1; width: min(100%, 640px); height: max(calc(var(--cw) * 1.43 + 70px), 300px); display: grid; place-items: center; }
+.fx-unbox .fx-box.big { transition: transform .5s cubic-bezier(.5,0,.6,1), opacity .5s; cursor: pointer; touch-action: none; }
+.fx-unbox .fx-box.big:focus-visible { outline: none; }
+.fx-unbox .fx-box.big:focus-visible .fx-box-seal { outline: 2px solid var(--gold-light); outline-offset: 4px; border-radius: 50%; }
+.fx-unbox.broken .fx-box-seal { pointer-events: none; }
+.fx-unbox.broken .fx-box-seal .half.l { transform: translate(-38%, 70%) rotate(-28deg); opacity: 0; }
+.fx-unbox.broken .fx-box-seal .half.r { transform: translate(40%, 78%) rotate(24deg); opacity: 0; }
+.fx-unbox.broken .fx-box-seal b, .fx-unbox.broken .fx-box-crack { opacity: 0; }
+.fx-unbox.banded .fx-box-band { transform: translateX(115%); opacity: 0; }
+.fx-unbox.lidded .fx-box-lid { transform: rotateX(112deg); }
+.fx-unbox.fanned .fx-box.big { transform: translateY(42%) scale(.86); opacity: 0; }
+/* the cards wait inside the box, rise, then fan */
+.fx-unbox-fan { position: absolute; inset: 0; pointer-events: none; }
+.fx-unbox-slot { position: absolute; left: 50%; top: 50%; width: var(--cw); transform: translate(-50%, -30%) scale(.55); opacity: 0;
+  transition: transform .7s cubic-bezier(.25,.8,.3,1), opacity .35s ease-out; }
+.fx-unbox-slot .tcard { --w: var(--cw); }
+.fx-unbox.risen .fx-unbox-slot { transform: translate(-50%, -78%) scale(.8); opacity: 1; }
+.fx-unbox.fanned .fx-unbox-slot { transform: translate(calc(-50% + var(--x) * var(--cw) * .82), calc(-50% + var(--y) * 7px)) rotate(var(--a)); transition-duration: .9s; }
+.fx-unbox.done .fx-unbox-slot { pointer-events: auto; }
+.tcard.ub-back .tc-back { background-size: cover !important; background-position: center !important; }
+.tcard.ub-back .tc-back-body { display: none; }
+.fx-unbox-row { position: relative; z-index: 2; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; opacity: 0; pointer-events: none; transition: opacity .4s ease-out; min-height: 46px; }
+.fx-unbox.choose .fx-unbox-row { opacity: 1; pointer-events: auto; }
+/* motion off: the same beats as cross-fades */
+html.fx-still .fx-unbox *, html.fx-still .fx-unbox-slot { transition-property: opacity !important; }
+html.fx-still .fx-unbox-slot { transform: translate(calc(-50% + var(--x) * var(--cw) * .82), calc(-50% + var(--y) * 7px)) rotate(var(--a)) !important; transition-duration: .45s !important; }
+html.fx-still .fx-unbox .tc-flip { transition: none; }
+html.fx-still .fx-unbox.lidded .fx-box.big { opacity: 0; }
+html.fx-still .fx-unbox.lidded .fx-box-lid { transform: none; }
+
+/* chooser: earned and sealed */
+.fx-style-opt.boxed { cursor: default; }
+button.fx-style-opt.boxed { cursor: pointer; }
+.fx-style-opt.st-waiting { border-color: rgba(201,162,39,.7); }
+.fx-style-opt .fx-meter { margin-top: 4px; }
+.fx-style-opt .fx-box { margin: 6px 0 8px; }
+.fx-watch { display: inline-block; margin-top: 2px; font-size: 13px; font-style: italic; color: var(--gold-light); text-decoration: underline; text-decoration-color: rgba(236,210,122,.4); text-underline-offset: 3px; min-height: 24px; }
+.fx-box.pre-arrive { opacity: 0; }
+/* the cards come up out of the box: behind its front until they are clear, then in front, fanned */
+.fx-unbox .fx-box.big { position: relative; z-index: 1; }
+.fx-unbox-fan { z-index: 0; }
+.fx-unbox.fanned .fx-unbox-fan { z-index: 2; }
+.fx-unbox.risen .fx-unbox-slot { transform: translate(-50%, calc(-50% - var(--bh, 280px) * .5)) scale(.82); }
+.fx-unbox.fanned .fx-unbox-slot { transform: translate(calc(-50% + var(--x) * var(--cw) * .82), calc(-50% + var(--y) * 7px)) rotate(var(--a)); }
+.fx-unbox.broken .fx-box-seal { outline: none !important; }
+.fx-meter.m-diamonds i.on { background: conic-gradient(from 200deg, #d9908c, #d8c27e, #93c49c, #86a9d2, #a993d0, #d9908c); }

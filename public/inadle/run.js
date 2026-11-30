@@ -48,11 +48,11 @@
     hourglass:      { name: "Hourglass",      desc: "Every sorting board allows one extra mistake.", flavour: "Turned over once more, it buys a little time.", pairs: ["quill"] },
     smelling_salts: { name: "Smelling Salts", desc: "Once per Reading, when composure would fall to nothing, you keep 1 instead.", flavour: "For the moment you are about to go under.", pairs: [] },
     reflex_hammer:  { name: "Reflex Hammer",  desc: "The second wrong guess in each consultation is also free (not at Grand Rounds).", flavour: "Tap twice before you conclude.", pairs: ["owl_feather"] },
-    owl_feather:    { name: "Owl Feather",    desc: "Win a consultation with free guesses unused and earn 3 insight for each one left.", flavour: "Wisdom is often the guess not made.", pairs: ["reflex_hammer"] },
+    owl_feather:    { name: "Owl Feather",    desc: "Win a consultation and earn 3 insight for each free guess left unused.", flavour: "Wisdom is often the guess not made.", pairs: ["reflex_hammer"] },
     tea_cup:       { name: "Tea Cup",        desc: "Restore 1 composure after each differential.", flavour: "Five vignettes, then the kettle.", pairs: [] },
     magnifier:      { name: "Magnifier",      desc: "Once per differential, set the current round aside and return to it last.", flavour: "Look closer, later.", pairs: [] },
     stethoscope:    { name: "Stethoscope",    desc: "Name a consultation by its third clue and restore 1 composure.", flavour: "Listen early and you hear it early.", pairs: ["lantern"] },
-    quill:          { name: "Quill",          desc: "A sorting board that beats you still keeps the groups you found: their cards, and 2 insight each.", flavour: "What you write down, you keep.", pairs: ["hourglass"] },
+    quill:          { name: "Quill",          desc: "If a sorting board beats you, you still keep the groups you found: their cards, and 2 insight each.", flavour: "What you write down, you keep.", pairs: ["hourglass"] },
     prism:          { name: "Prism",          desc: "Foil comes one clue easier, by clue 5; holo is unchanged.", flavour: "The same light, split finer.", pairs: ["lantern"] },
     silver_bell:    { name: "Silver Bell",    desc: "Everything at the Apothecary costs a quarter less.", flavour: "The apothecary knows this ring.", pairs: [] },
   };
@@ -72,7 +72,7 @@
     { name: "Short night", desc: "Composure starts and tops out at 4." },
     { name: "Dear apothecary", desc: "Prices rise by a quarter and only two tinctures are stocked." },
     { name: "The examiner's clock", desc: "Grand Rounds gives five clues, not six." },
-    { name: "Second-guessing", desc: "Only your first right-chapter miss in a consultation is glancing; later ones cost." },
+    { name: "Second-guessing", desc: "Only your first right-chapter miss in a consultation is glancing; later ones cost composure." },
     { name: "Thinking silently", desc: "Consultations no longer give a free first guess." },
   ];
   const MAX_DEPTH = 5;
@@ -361,10 +361,10 @@
     full: "Full suit: you hold the whole chapter, so it speaks once more.",
     mended: "Mended: the first time its chapter costs you composure, it speaks again.",
     sealed: "Sealed: named at Grand Rounds. A mark of record; it changes nothing in play.",
-    reversed: "Reversed: the card is silent, and turns its encounters over instead.",
+    reversed: "Reversed: the card is silent; its encounters are read reversed instead.",
     candles: `The spread holds ${NUM.candles} candles: each composure it saves or restores burns one.`,
-    grandRounds: "Grand Rounds reads no cards.",
-    touch: "A card is touched when you guess one from its chapter, find or name one, or see one offered in a differential.",
+    grandRounds: "Your spread has no effect at Grand Rounds.",
+    touch: "A card is touched when you guess, find or name a diagnosis from its chapter, or see one offered in a differential.",
     enterReversed: {
       case: `Read reversed: no free guess, no glancing miss. Name it for ${NUM.reversedWin} insight.`,
       groups: `Read reversed: one mistake fewer, none free. Sort it for ${NUM.reversedWin} insight.`,
@@ -452,7 +452,7 @@
       if (!sl) { slots[s] = null; continue; }
       const needsCandle = s === "past" || s === "present";
       const status = sl.rev ? "reversed" : sl.speaks <= 0 ? "spent" : needsCandle && spread.candles <= 0 ? "dark" : "ready";
-      const why = { reversed: SPREAD_TEXT.reversed, spent: "It has spoken all it can this Reading.", dark: "No candles left: it stays silent.", ready: `${sl.speaks} to speak.` }[status];
+      const why = { reversed: SPREAD_TEXT.reversed, spent: "It has spoken all it can this Reading.", dark: "No candles left: it stays silent.", ready: `${sl.speaks} left to speak.` }[status];
       slots[s] = Object.assign({}, sl, { position: POSITIONS[s].name, rule: slotRule(sl, s), marks: markRules(sl), status, why });
     }
     return { laid: !!spread, slots, candles: spread ? spread.candles : NUM.candles, wide: !!(spread && spread.wide), rev: spread ? Object.assign({}, spread.rev) : { case: 0, groups: 0, duel: 0 }, candlesRule: SPREAD_TEXT.candles };
@@ -490,8 +490,8 @@
   function pastSilentNote(run, cats, fx) {
     const p = run.spread && run.spread.past;
     if (!p || p.rev || !cats.includes(p.cat)) return;
-    if (p.speaks <= 0) note(fx, "Past: it has spoken all it can this Reading, so that miss is charged.");
-    else if (run.spread.candles <= 0) note(fx, "Past: no candles left, so that miss is charged.");
+    if (p.speaks <= 0) note(fx, "Past: it has spoken all it can this Reading, so that miss costs composure.");
+    else if (run.spread.candles <= 0) note(fx, "Past: no candles left, so that miss costs composure.");
   }
   /* Present and Future: a diagnosis from the card's chapter has just been named or found. */
   function speakOnWin(run, cat, fx) {
@@ -685,7 +685,7 @@
     freeSort: "First mistake on the board is free.",
     freeDuel: "First miss in a differential is free.",
     past: "Past: a miss in this chapter costs nothing.",
-    pastPart: "Past: the last candle covers part of that miss; the rest is charged.",
+    pastPart: "Past: the last candle covers part of that miss; you pay the rest.",
   };
 
   function caseGuess(run, dx, env, fx) {
@@ -728,7 +728,7 @@
     if (mc.last) {
       enc.done = true; enc.won = false;
       if (!run.study) {
-        note(fx, mc.cause === "cap" ? "Out of clues. The answer is shown." : mc.cost ? "Out of clues: that costs 1 more, and the answer is shown." : "Out of clues. The answer is shown.");
+        note(fx, mc.cause === "cap" ? "Out of clues. The answer is shown." : mc.cost ? "Out of clues: that costs 1 more composure, and the answer is shown." : "Out of clues. The answer is shown.");
         wrong(run, ans, "case", fx);
       }
       hurt(run, mc.cost, fx, `${enc.final ? "Grand Rounds" : "A consultation"} ran out of clues`);
@@ -971,7 +971,7 @@
       }
       case "abandon": {
         if (run.outcome) break;
-        run.outcome = "defeat"; run.log.ended = "You closed the reading early.";
+        run.outcome = "defeat"; run.log.ended = "You closed the Reading early.";
         run.enc = null; run.reward = null; run.phase = "end"; fx.push({ type: "end", outcome: "defeat" });
         break;
       }
@@ -992,7 +992,7 @@
      marble bag: owned diagnoses not yet dealt), lastSpread (what was laid last, for "lay as before"). */
   const META_V = 2, RUN_V = 2;
   function newMeta() {
-    return { v: META_V, deck: {}, readings: 0, wins: 0, streak: 0, bestStreak: 0, bestGathered: 0, depthUnlocked: 0, depth: 0, tips: {}, history: [], marks: {}, missed: {}, bag: [], lastSpread: null };
+    return { v: META_V, deck: {}, readings: 0, wins: 0, streak: 0, bestStreak: 0, bestGathered: 0, depthUnlocked: 0, depth: 0, tips: {}, history: [], marks: {}, missed: {}, bag: [], lastSpread: null, styles: { unlocked: ["linocut"], opened: ["linocut"], seen: {} } };
   }
   /* Bring any older or partial meta up to the current shape. Never throws; never removes a card. */
   function migrateMeta(meta) {
@@ -1000,6 +1000,7 @@
     for (const k of ["deck", "marks", "missed", "tips"]) if (!m[k] || typeof m[k] !== "object" || Array.isArray(m[k])) m[k] = {};
     if (!Array.isArray(m.bag)) m.bag = [];
     if (!Array.isArray(m.history)) m.history = [];
+    m.styles = stylesState(m);
     m.v = META_V;
     return m;
   }
@@ -1067,6 +1068,80 @@
     return m;
   }
 
+  /* ---------- deck styles: earned by meta-objectives ----------
+     Night linocut is the starting deck. Each other style is earned by one kind of mastery, judged
+     from meta (and the static content, for chapters) alone, so progress already made counts.
+     State lives in meta.styles: unlocked (goal met: a sealed box is waiting), opened (she has opened
+     it), seen ({goalId: have} last shown to her, so the end of a Reading can fill new pips).
+     Nothing here reads or changes a Reading: it cannot alter a run's outcome. */
+  const BASE_STYLE = "linocut";
+  const chaptersOf = C => [...new Set(((C && C.dx) || []).map(d => d.cat))];
+  const STYLE_GOALS = [
+    { id: "grand", style: "riso", name: "Risograph", meter: "seal", rule: "Win a Reading: name the Grand Rounds case.",
+      progress: meta => { const n = (meta && meta.wins) > 0 ? 1 : 0; return { have: n, need: 1, done: n >= 1 }; } },
+    { id: "chapters", style: "rws", name: "Classic", meter: "pips", rule: "Hold a card from every chapter.",
+      progress: (meta, C) => {
+        const cats = chaptersOf(C), need = cats.length || 19;
+        const byId = {}; ((C && C.dx) || []).forEach(d => { byId[d.id] = d.cat; });
+        const held = new Set(Object.keys((meta && meta.deck) || {}).map(id => byId[id]).filter(Boolean));
+        const have = cats.filter(c => held.has(c)).length;
+        return { have, need, done: have >= need, held: cats.map(c => held.has(c)) };
+      } },
+    { id: "holo", style: "pastel", name: "Pastel", meter: "diamonds", rule: "Hold five holo cards.",
+      progress: meta => { const have = Object.values((meta && meta.deck) || {}).filter(e => e === "holo").length; return { have: Math.min(have, 5), need: 5, done: have >= 5 }; } },
+  ];
+  function stylesState(meta) {
+    const s = meta && meta.styles && typeof meta.styles === "object" ? meta.styles : {};
+    const list = a => Array.isArray(a) ? a.filter(x => typeof x === "string") : [];
+    const unlocked = [...new Set([BASE_STYLE, ...list(s.unlocked)])];
+    const opened = [...new Set([BASE_STYLE, ...list(s.opened)])].filter(x => unlocked.includes(x));
+    const seen = s.seen && typeof s.seen === "object" && !Array.isArray(s.seen) ? Object.assign({}, s.seen) : {};
+    return { unlocked, opened, seen };
+  }
+  /* Every goal with its progress and where its box stands. shipped: style ids whose art exists. */
+  function styleProgress(meta, C, shipped) {
+    const st = stylesState(meta);
+    return STYLE_GOALS.map(g => {
+      const p = g.progress(meta, C);
+      const unlocked = st.unlocked.includes(g.style), opened = st.opened.includes(g.style);
+      const ready = !shipped || shipped.includes(g.style);
+      return { id: g.id, style: g.style, name: g.name, meter: g.meter, rule: g.rule, have: p.have, need: p.need, done: p.done, held: p.held || null,
+        seen: Math.min(st.seen[g.id] == null ? p.have : st.seen[g.id], p.have), unlocked, opened,
+        state: opened ? "opened" : unlocked ? (ready ? "waiting" : "arriving") : "sealed" };
+    });
+  }
+  /* Unlock every style whose goal is met (never locks one again). Returns a new meta. */
+  function syncStyles(meta, C) {
+    const m = migrateMeta(meta);
+    const st = stylesState(m);
+    for (const g of STYLE_GOALS) if (g.progress(m, C).done && !st.unlocked.includes(g.style)) st.unlocked.push(g.style);
+    m.styles = st;
+    return m;
+  }
+  /* She opened the box: only an unlocked style can be opened. */
+  function openStyle(meta, style) {
+    const m = migrateMeta(meta);
+    const st = stylesState(m);
+    if (st.unlocked.includes(style) && !st.opened.includes(style)) st.opened.push(style);
+    m.styles = st;
+    return m;
+  }
+  /* The pips she has now been shown. */
+  function markStylesSeen(meta, C) {
+    const m = migrateMeta(meta);
+    const st = stylesState(m);
+    for (const g of STYLE_GOALS) st.seen[g.id] = g.progress(m, C).have;
+    m.styles = st;
+    return m;
+  }
+  /* Which style to show: her preference if she has opened it and it is shipped, else the base. The
+     preference itself is never changed here, so it comes back once earned. */
+  function styleToUse(meta, preferred, shipped) {
+    const st = stylesState(meta);
+    const ok = id => !!id && st.opened.includes(id) && (!shipped || shipped.includes(id));
+    return ok(preferred) ? preferred : BASE_STYLE;
+  }
+
   /* Key criteria text for a diagnosis: from a case if one exists, else from its sorting tiles. */
   function keyFor(C, dx) {
     const d = C.days.find(x => x.case && x.case.dx === dx);
@@ -1088,5 +1163,6 @@
     editionFor, edRank, awardCard, applyFx, newMeta, keyFor, groupsOrder, boardOrder, studyRun, todaySeed,
     CUT, POSITIONS, SLOTS, SPREAD_TEXT, migrateMeta, migrateRun,
     previewSpread, layPreview, encounterTouches, slotRule, markRules, speaksFor, fullSuit,
+    BASE_STYLE, STYLE_GOALS, styleProgress, syncStyles, openStyle, markStylesSeen, styleToUse,
   };
 });

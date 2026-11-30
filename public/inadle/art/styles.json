@@ -8,6 +8,14 @@
    "ground": "dark",
    "accent": "#d4b46a",
    "sample": "art/linocut/dx/12.webp"
+  },
+  {
+   "id": "riso",
+   "name": "Risograph",
+   "blurb": "Bold flat shapes in two inks on warm cream paper, a little off-register.",
+   "ground": "light",
+   "accent": "#b02a3c",
+   "sample": "art/riso/dx/12.webp"
   }
  ]
 }
