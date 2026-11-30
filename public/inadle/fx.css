@@ -288,12 +288,47 @@ dialog h3 { margin-top: 0; }
 html.fx-nocrt .fx-crt { display: none; }
 html.fx-still .fx-grain { animation: none; }
 
+
 /* ── the tarot card ──────────────────────────────────────────────────── */
+/* Material tokens. The defaults are the parchment deck the game has with no
+   art at all; a deck style (data-style, set only when that card has art in the
+   style) swaps stock, rules, plates and the metal its foil is made of. */
 .tcard {
   --w: 150px;
   --suit: #7c2b2b;
   --suit-light: #e0a0a0;
   --rx: 0deg; --ry: 0deg; --hs: 1;
+  --art-inset: .8em;
+  --stock: radial-gradient(130% 110% at 50% 45%, var(--parch-light) 0%, var(--parch) 55%, #cfb985 92%, #a88d5c 100%);
+  --stock-tooth: var(--fx-tooth, none);
+  --stock-shade: inset 0 0 1.4em rgba(90,60,25,.35);
+  --rim: #1a1410;
+  --rim-img: linear-gradient(var(--rim), var(--rim));
+  --rule: var(--suit);
+  --rule-2: rgba(58,47,36,.7);
+  --corner: rgba(26,20,16,.55);
+  --plate-bg: var(--parch-light);
+  --plate-ink: var(--ink);
+  --plate-edge: var(--ink);
+  --plate-inner: var(--suit);
+  --banner-bg: var(--ink);
+  --banner-ink: var(--parch-light);
+  --banner-sub: var(--parch-dark);
+  --banner-edge: #8a7552;
+  /* foil: the metal this deck is gilded with */
+  --metal: var(--leaf);
+  --metal-ink: #2a1c06;
+  --band-img: linear-gradient(112deg, transparent 40%, rgba(255,214,120,.45) 46.5%, rgba(255,246,214,.85) 50%, rgba(255,214,120,.45) 53.5%, transparent 60%);
+  --band-blend: overlay;
+  --band-op: .85;
+  --leaf-blend: soft-light;
+  --leaf-op: .35;
+  --prism-blend: overlay;
+  --prism-op: .38;
+  --glint-op: .5;
+  /* holo: muted spectrum, used nowhere else in the game */
+  --spectrum: #d9908c, #d8c27e, #93c49c, #86a9d2, #a993d0, #d9908c;
+  --pearl: linear-gradient(150deg, #f7f2e9 0%, #e8ecf2 38%, #f4e8ea 68%, #ebf1e8 100%);
   position: relative;
   display: inline-block;
   width: var(--w);
@@ -312,15 +347,111 @@ html.fx-still .fx-grain { animation: none; }
 .tcard.s-l { --w: min(74vw, 300px, calc(62vh * .7)); }
 .tcard.interactive { cursor: pointer; touch-action: pan-y; }
 
-.tc-tilt, .tc-wobble, .tc-flip { position: absolute; inset: 0; transform-style: preserve-3d; }
+/* Night linocut: gold and cream line on deep indigo; gilded in real leaf. */
+.tcard[data-style="linocut"] {
+  --stock: radial-gradient(120% 100% at 50% 40%, #1c2249 0%, #12163a 55%, #0a0d24 100%);
+  --stock-shade: inset 0 0 1.4em rgba(0,0,0,.5);
+  --rim: #06081a;
+  --rule: rgba(222,200,140,.7);
+  --rule-2: rgba(216,180,90,.3);
+  --corner: rgba(222,200,140,.55);
+  --plate-bg: #0e1230; --plate-ink: #f0dfae; --plate-edge: rgba(222,200,140,.75); --plate-inner: rgba(216,180,90,.3);
+  --banner-bg: #0a0d24; --banner-ink: #f3e6c4; --banner-sub: #c8b98f; --banner-edge: rgba(222,205,165,.5);
+  --metal: radial-gradient(120% 90% at 28% 18%, #fff1b8 0%, rgba(255,241,184,0) 52%),
+           radial-gradient(90% 120% at 82% 92%, #6e4a0c 0%, rgba(110,74,12,0) 60%),
+           linear-gradient(158deg, #f3d270 0%, #c9952a 38%, #ecc75c 60%, #96690f 100%);
+  --metal-ink: #241603;
+  --band-img: linear-gradient(112deg, transparent 40%, rgba(255,200,96,.55) 46.5%, rgba(255,240,196,1) 50%, rgba(255,200,96,.55) 53.5%, transparent 60%);
+  --band-blend: color-dodge; --band-op: .95;
+  --leaf-blend: overlay; --leaf-op: .7;
+  --prism-blend: color-dodge; --prism-op: .34;
+  --glint-op: .8;
+}
+/* Risograph: two inks on cream; foil is a metallic third ink, halftoned. */
+.tcard[data-style="riso"] {
+  --stock: radial-gradient(130% 110% at 50% 45%, #f6efe2 0%, #efe5d2 70%, #e2d5bc 100%);
+  --stock-shade: inset 0 0 1.2em rgba(120,90,60,.22);
+  --rim: #2b2522;
+  --rule: #d4483f;
+  --rule-2: rgba(29,90,90,.55);
+  --corner: rgba(29,90,90,.7);
+  --plate-bg: #f6efe2; --plate-ink: #1e2a2a; --plate-edge: #1e2a2a; --plate-inner: #d4483f;
+  --banner-bg: #f8f2e6; --banner-ink: #221a17; --banner-sub: #5a4a40; --banner-edge: #1d5a5a;
+  --metal: radial-gradient(circle at 50% 50%, rgba(255,255,255,.28) 0 32%, transparent 36%) 0 0 / .28em .28em,
+           linear-gradient(155deg, #e9dcb4 0%, #b5a378 35%, #efe3c0 58%, #8f8160 100%);
+  --metal-ink: #1f1a10;
+  /* the third ink: warm metallic dots overprinted on the other two */
+  --leaf-img: radial-gradient(circle at 50% 50%, #a88a48 0 38%, rgba(168,138,72,0) 46%) 0 0 / .3em .3em;
+  --band-img: linear-gradient(112deg, transparent 38%, rgba(255,248,226,.0) 42%, rgba(255,248,226,.9) 50%, rgba(255,248,226,.0) 58%, transparent 62%);
+  --band-blend: soft-light; --band-op: 1;
+  --leaf-blend: multiply; --leaf-op: .75;
+  --prism-blend: soft-light; --prism-op: .45;
+  --glint-op: .45;
+}
+/* Pastel: colour out of dark paper; foil turns to pearl. */
+.tcard[data-style="pastel"] {
+  --stock: radial-gradient(120% 100% at 50% 40%, #3a342e 0%, #2a2521 60%, #1b1815 100%);
+  --stock-shade: inset 0 0 1.4em rgba(0,0,0,.45);
+  --rim: #110f0d;
+  --rule: rgba(226,182,168,.6);
+  --rule-2: rgba(230,220,200,.22);
+  --corner: rgba(230,220,200,.45);
+  --plate-bg: #1f1b18; --plate-ink: #f1e7d2; --plate-edge: rgba(230,220,200,.6); --plate-inner: rgba(226,182,168,.4);
+  --banner-bg: #1a1714; --banner-ink: #f2e9d6; --banner-sub: #c6b8a2; --banner-edge: rgba(230,220,200,.42);
+  --metal: var(--pearl);
+  --metal-ink: #2b2520;
+  --band-img: linear-gradient(112deg, transparent 30%, rgba(255,246,238,.35) 42%, rgba(236,242,255,.7) 50%, rgba(246,236,240,.35) 58%, transparent 70%);
+  --band-blend: screen; --band-op: .55;
+  --leaf-blend: soft-light; --leaf-op: .3;
+  --prism-blend: color-dodge; --prism-op: .24;
+  --glint-op: .6;
+}
+/* Classic: the 1909 deck; foil is gilt, mostly on the edges. */
+.tcard[data-style="rws"] {
+  --stock: linear-gradient(#f6f1e4, #efe8d6);
+  --stock-shade: inset 0 0 1em rgba(110,90,50,.18);
+  --rim: #141210;
+  --rule: #1a1714;
+  --rule-2: rgba(26,23,20,.4);
+  --corner: rgba(26,23,20,.65);
+  --plate-bg: #fbf8ef; --plate-ink: #141210; --plate-edge: #141210; --plate-inner: transparent;
+  --banner-bg: #fbf8ef; --banner-ink: #141210; --banner-sub: #4a4236; --banner-edge: #141210;
+  --metal: radial-gradient(120% 90% at 30% 20%, #fff3b0 0%, rgba(255,243,176,0) 55%),
+           linear-gradient(160deg, #f4d35c 0%, #d0a12a 40%, #f0cd55 62%, #a87c16 100%);
+  --metal-ink: #2a1c06;
+  --band-img: linear-gradient(112deg, transparent 40%, rgba(255,226,140,.5) 46.5%, rgba(255,250,226,.9) 50%, rgba(255,226,140,.5) 53.5%, transparent 60%);
+  --band-blend: overlay; --band-op: .8;
+  --leaf-blend: multiply; --leaf-op: .18;
+  --prism-blend: overlay; --prism-op: .5;
+  --glint-op: .4;
+}
+
+.tc-shadow, .tc-tilt, .tc-lift, .tc-wobble, .tc-flip { position: absolute; inset: 0; }
+.tc-tilt, .tc-lift, .tc-wobble, .tc-flip { transform-style: preserve-3d; }
+/* the shadow the card casts when it leaves the table */
+.tc-shadow {
+  inset: 9% 7% -5% 7%;
+  border-radius: 14%;
+  background: radial-gradient(closest-side, rgba(0,0,0,.62), rgba(0,0,0,.32) 55%, rgba(0,0,0,0));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity calc(var(--spring-lift-d, 600ms) * .8) ease-out, transform var(--spring-lift-d, 600ms) var(--spring-lift, ease-out);
+}
 .tc-tilt {
   transform: perspective(calc(var(--w) * 5)) rotateX(var(--rx)) rotateY(var(--ry)) scale(var(--hs));
   transition: transform .32s var(--ease-back);
 }
-.tcard.tracking .tc-tilt { transition: transform .09s linear; }
-.tcard.hot { --hs: 1.06; z-index: 2; }
+.tcard.tracking .tc-tilt, .tcard.gl-foil .tc-tilt { transition: transform .09s linear; }
+.tcard.hot { --hs: 1.05; z-index: 2; }
+.tcard.hot .tc-shadow { opacity: .4; transform: translateY(4%) scale(1.02); }
+.tc-lift { transition: transform var(--spring-lift-d, 600ms) var(--spring-lift, ease-out); }
+.tcard.lifted .tc-lift { transform: translateY(-3%) scale(1.035); }
+.tcard.lifted .tc-shadow { opacity: .7; transform: translateY(8%) scale(1.05); }
+.tcard.risen .tc-lift { transform: translateY(-6%) scale(1.07); }
+.tcard.risen .tc-shadow { opacity: .55; transform: translateY(15%) scale(1.12); }
 .tc-wobble { animation: tc-wobble 5.2s ease-in-out infinite; animation-delay: var(--phase, 0s); animation-play-state: paused; }
-.tcard.on .tc-wobble { animation-play-state: running; }
+.tcard.on:not(.is-down):not(.quiet):not(.lifted):not(.risen) .tc-wobble { animation-play-state: running; }
+.tcard.quiet .tc-wobble { animation: none; }
 @keyframes tc-wobble {
   0%, 100% { transform: rotate(0deg) scale(1, 1); }
   25% { transform: rotate(.7deg) scale(1.006, .994); }
@@ -329,6 +460,8 @@ html.fx-still .fx-grain { animation: none; }
 }
 .tc-flip { transition: transform .62s cubic-bezier(.3, 1.22, .5, 1); }
 .tcard.is-down .tc-flip { transform: rotateY(180deg); }
+/* the reading side is for reading: no tilt, no shimmer */
+.tcard.is-down { --rx: 0deg !important; --ry: 0deg !important; }
 
 .tc-face, .tc-back {
   position: absolute; inset: 0;
@@ -336,108 +469,131 @@ html.fx-still .fx-grain { animation: none; }
   backface-visibility: hidden; -webkit-backface-visibility: hidden;
   overflow: hidden;
 }
-/* printed card body: parchment with paper tooth, aged edge, ink rim, deckle shadow */
+/* printed card body: card stock inside a rim (ink, leaf or spectrum) */
 .tc-face {
-  background:
-    var(--fx-tooth, none),
-    radial-gradient(130% 110% at 50% 45%, var(--parch-light) 0%, var(--parch) 55%, #cfb985 92%, #a88d5c 100%);
-  background-size: 120px 120px, auto;
+  border: max(1.5px, .2em) solid transparent;
+  background: var(--stock-tooth) padding-box, var(--stock) padding-box, var(--rim-img) border-box;
+  background-size: 120px 120px, auto, auto;
   box-shadow:
-    inset 0 0 0 .22em var(--ink),
-    inset 0 0 0 .3em rgba(58,47,36,.55),
-    inset 0 0 1.4em rgba(90,60,25,.35),
+    inset 0 0 0 .08em rgba(58,47,36,.55),
+    var(--stock-shade),
     .12em .35em .5em rgba(0,0,0,.45),
     0 .08em 0 rgba(0,0,0,.5);
 }
 .tc-back { transform: rotateY(180deg); }
 
 .tc-art {
-  position: absolute; inset: 1em 1em; border-radius: .5em; overflow: hidden;
+  position: absolute; inset: var(--art-inset); border-radius: .5em; overflow: hidden;
   background-color: var(--parch);
   background-image: var(--emblem, none);
   background-size: cover; background-position: center;
   box-shadow: inset 0 0 0 .08em rgba(26,20,16,.55);
 }
+.tcard[data-style] .tc-art { background-color: #000; }
+/* art arrives over the procedural face: invisible until decoded, then a soft cross-fade */
+.fx-soft { opacity: 0; transition: opacity .45s ease-out; }
+.fx-soft.in { opacity: 1; }
+.fx-soft.snap { transition: none; }
 .tc-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .tc-art canvas.fx-foil-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 
-.tc-sheen { position: absolute; inset: 1em; border-radius: .5em; pointer-events: none; opacity: 0; transition: opacity .3s; }
-/* plain: a faint warm sheen only while handled */
-.tcard.hot .tc-sheen {
-  opacity: .5;
-  background: linear-gradient(115deg, transparent 30%, rgba(255,240,200,.38) 48%, rgba(255,240,200,.0) 62%) calc(var(--px) * 100%) calc(var(--py) * 100%) / 260% 260% no-repeat;
-  mix-blend-mode: soft-light;
+/* ── materials ── */
+/* The sheen sits over the art and is masked by the art's own light, so the
+   shine reads as ink and leaf, not a filter laid on top. Its layers move by
+   transform only. */
+.tc-sheen { position: absolute; inset: var(--art-inset); border-radius: .5em; pointer-events: none; overflow: hidden; display: none; }
+.tcard.ed-foil .tc-sheen, .tcard.ed-holo .tc-sheen { display: block; }
+.tcard.gl-foil .tc-sheen { display: none; }
+.tc-sheen > i { position: absolute; display: block; pointer-events: none; }
+.tc-leaf { inset: 0; background: var(--leaf-img, var(--metal)); mix-blend-mode: var(--leaf-blend); opacity: var(--leaf-op); }
+.tc-band {
+  top: -20%; bottom: -20%; left: -100%; width: 300%;
+  background: var(--band-img);
+  mix-blend-mode: var(--band-blend); opacity: var(--band-op);
+  transform: translateX(calc((var(--px) - .5) * -26%)) translateY(calc((var(--py) - .5) * -8%));
 }
-/* foil: a warm gold band */
-.tcard.ed-foil .tc-sheen {
-  opacity: .9;
+.tc-prism, .tc-glint { display: none !important; }
+.tcard.ed-holo .tc-prism, .tcard.ed-holo .tc-glint { display: block !important; }
+/* fine diffraction: narrow spectral lines broken up by grain */
+.tc-prism {
+  top: -10%; bottom: -10%; left: -50%; width: 200%;
   background:
-    linear-gradient(115deg, transparent 28%, rgba(255,214,120,.0) 36%, rgba(255,214,120,.55) 45%, rgba(255,246,214,.75) 50%, rgba(255,214,120,.55) 55%, transparent 66%) calc(var(--px) * 100%) calc(var(--py) * 100%) / 280% 280% no-repeat,
-    repeating-linear-gradient(45deg, rgba(255,226,150,.10) 0 2px, transparent 2px 5px);
-  mix-blend-mode: overlay;
-  animation: tc-drift 7s ease-in-out infinite alternate;
-  animation-delay: var(--phase, 0s);
-  animation-play-state: paused;
+    var(--fx-grain, none) 0 0 / 64px 64px,
+    repeating-linear-gradient(104deg, #d9908c 0, #d8c27e .45em, #93c49c .9em, #86a9d2 1.35em, #a993d0 1.8em, #d9908c 2.25em);
+  background-blend-mode: soft-light, normal;
+  mix-blend-mode: var(--prism-blend); opacity: var(--prism-op);
+  transform: translateX(calc((var(--px) - .5) * 18%));
 }
-/* holo: the only rainbow in the game */
-.tcard.ed-holo .tc-sheen {
-  opacity: .62;
-  background:
-    linear-gradient(115deg, transparent 30%, rgba(255,250,235,.6) 48%, rgba(255,255,255,.0) 60%) calc(var(--px) * 100%) calc(var(--py) * 100%) / 280% 280% no-repeat,
-    repeating-linear-gradient(110deg, #d96a6a 0%, #d9b048 6%, #5fae7a 12%, #4f8fc4 18%, #8c66c4 24%, #d96a6a 30%) calc(var(--px) * 60%) calc(var(--py) * 40%) / 220% 220%;
-  mix-blend-mode: overlay;
-  animation: tc-drift 6s ease-in-out infinite alternate;
-  animation-delay: var(--phase, 0s);
-  animation-play-state: paused;
+/* sparkle: above the art, moving against it, so the card has depth */
+.tc-glint {
+  inset: -15%;
+  background: var(--fx-glints, none) 0 0 / 3.4em 3.4em, var(--fx-glints, none) 1.3em 1.9em / 5.1em 5.1em;
+  mix-blend-mode: screen; opacity: var(--glint-op);
+  -webkit-mask: linear-gradient(112deg, transparent 30%, #000 48%, #000 52%, transparent 70%) center / 300% 100% no-repeat;
+          mask: linear-gradient(112deg, transparent 30%, #000 48%, #000 52%, transparent 70%) center / 300% 100% no-repeat;
+  -webkit-mask-position: calc(var(--px) * 100%) 0; mask-position: calc(var(--px) * 100%) 0;
+  transform: translate(calc((var(--px) - .5) * 9%), calc((var(--py) - .5) * 9%));
 }
-.tcard.ed-holo .tc-sheen::after {
-  content: ''; position: absolute; inset: 0; border-radius: inherit;
-  background: repeating-linear-gradient(60deg, rgba(255,255,255,.12) 0 1px, transparent 1px 4px);
-  mix-blend-mode: overlay;
+/* idle drift on cards that are on screen, face up and not near reading */
+.tc-band { animation: tc-drift 9s ease-in-out infinite alternate; animation-delay: var(--phase, 0s); animation-play-state: paused; }
+.tc-prism { animation: tc-drift-r 11s ease-in-out infinite alternate; animation-delay: var(--phase, 0s); animation-play-state: paused; }
+.tc-glint { animation: tc-drift-g 9s ease-in-out infinite alternate; animation-delay: var(--phase, 0s); animation-play-state: paused; }
+.tcard.on:not(.is-down):not(.quiet) .tc-sheen > i { animation-play-state: running; }
+.tcard.hot .tc-sheen > i, .tcard.quiet .tc-sheen > i { animation: none; }
+@keyframes tc-drift { from { translate: -10% 0; } to { translate: 10% 0; } }
+@keyframes tc-drift-r { from { translate: 6% 0; } to { translate: -6% 0; } }
+@keyframes tc-drift-g { from { translate: -3% -2%; } to { translate: 3% 2%; } }
+@supports (mask-mode: luminance) {
+  /* dark grounds: the light lines take the metal */
+  .tcard.art-in:is([data-style="linocut"], [data-style="pastel"], [data-style="rws"]) .tc-sheen {
+    mask-image: var(--art-mask); mask-mode: luminance; mask-size: cover; mask-position: center; mask-repeat: no-repeat;
+  }
+  /* risograph: the inks take it (the paper stays paper) */
+  .tcard.art-in[data-style="riso"] .tc-sheen {
+    mask-image: linear-gradient(#000, #000), var(--art-mask); mask-mode: alpha, luminance;
+    mask-size: 100% 100%, cover; mask-position: center, calc(50% + .06em) calc(50% - .05em); mask-repeat: no-repeat; mask-composite: exclude;
+  }
 }
-.tcard.on .tc-sheen { animation-play-state: running; }
-.tcard.hot .tc-sheen { animation: none; }
-.tcard.ed-foil.hot .tc-sheen { opacity: 1; }
-.tcard.ed-holo.hot .tc-sheen { opacity: .85; }
-@keyframes tc-drift { from { --px: .15; --py: .3; } to { --px: .85; --py: .7; } }
 
-.tc-frame { position: absolute; inset: .6em; border: .15em solid var(--suit); border-radius: .6em; pointer-events: none; }
-.tc-frame::after { content: ''; position: absolute; inset: .22em; border: .08em solid rgba(58,47,36,.7); border-radius: .45em; }
-.tc-corner { position: absolute; width: .75em; height: .75em; border: 0 solid #c9a227; pointer-events: none; }
-.tc-corner.c1 { left: 1.15em; top: 1.15em; border-left-width: .16em; border-top-width: .16em; }
-.tc-corner.c2 { right: 1.15em; top: 1.15em; border-right-width: .16em; border-top-width: .16em; }
-.tc-corner.c3 { left: 1.15em; bottom: 1.15em; border-left-width: .16em; border-bottom-width: .16em; }
-.tc-corner.c4 { right: 1.15em; bottom: 1.15em; border-right-width: .16em; border-bottom-width: .16em; }
+.tc-frame { position: absolute; inset: .4em; border: .15em solid var(--rule); border-radius: .6em; pointer-events: none; }
+.tc-frame::after { content: ''; position: absolute; inset: .22em; border: .08em solid var(--rule-2); border-radius: .45em; }
+.tc-corner { position: absolute; width: .75em; height: .75em; border: 0 solid var(--corner); pointer-events: none; }
+.tc-corner.c1 { left: .95em; top: .95em; border-left-width: .16em; border-top-width: .16em; }
+.tc-corner.c2 { right: .95em; top: .95em; border-right-width: .16em; border-top-width: .16em; }
+.tc-corner.c3 { left: .95em; bottom: .95em; border-left-width: .16em; border-bottom-width: .16em; }
+.tc-corner.c4 { right: .95em; bottom: .95em; border-right-width: .16em; border-bottom-width: .16em; }
 
 .tc-plate {
-  position: absolute; top: 1em; left: 50%; transform: translateX(-50%);
+  position: absolute; top: .8em; left: 50%; transform: translateX(-50%);
   min-width: 4.8em; height: 2.15em; padding: 0 .55em;
   display: flex; align-items: center; justify-content: center; gap: .3em;
-  background: var(--fx-tooth, none), var(--parch-light);
+  background: var(--fx-tooth, none), var(--plate-bg);
   background-size: 120px 120px, auto;
-  border: .12em solid var(--ink);
+  border: .12em solid var(--plate-edge);
   border-radius: .4em;
-  box-shadow: inset 0 0 0 .1em var(--parch-light), inset 0 0 0 .19em var(--suit), 0 .15em .2em rgba(0,0,0,.4);
-  color: var(--ink);
+  box-shadow: inset 0 0 0 .1em var(--plate-bg), inset 0 0 0 .19em var(--plate-inner), 0 .15em .2em rgba(0,0,0,.4);
+  color: var(--plate-ink);
   white-space: nowrap;
 }
 /* Roman numerals use the body face: Pirata One's blackletter V reads as a U ("XVI" looked like "XUI"). */
 .tc-num { font-family: var(--font-body); font-size: 1.35em; line-height: 1; letter-spacing: .06em; }
 .tc-glyph { font-family: var(--font-glyph); font-size: 1.15em; line-height: 1; color: var(--suit); }
+.tcard[data-style="linocut"] .tc-glyph, .tcard[data-style="pastel"] .tc-glyph { color: var(--suit-light); }
 
+/* the name banner is always an opaque plate: never text on art */
 .tc-banner {
-  position: absolute; left: .8em; right: .8em; bottom: 1.05em;
+  position: absolute; left: .6em; right: .6em; bottom: .85em;
   min-height: 2.5em; padding: .3em .45em;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  background: var(--ink);
-  border: .12em solid #c9a227;
+  background: var(--banner-bg);
+  border: .12em solid var(--banner-edge);
   border-radius: .4em;
-  box-shadow: 0 .2em .25em rgba(0,0,0,.45), inset 0 0 0 .08em rgba(13,10,8,.9);
+  box-shadow: 0 .2em .25em rgba(0,0,0,.45);
   text-align: center;
 }
 .tc-name {
   display: block; width: 100%;
-  font-family: var(--font-body); color: var(--parch-light);
+  font-family: var(--font-body); color: var(--banner-ink);
   font-size: 1.3em; line-height: 1.12; letter-spacing: .01em;
   white-space: nowrap; overflow: hidden; text-overflow: clip;
 }
@@ -446,14 +602,83 @@ html.fx-still .fx-grain { animation: none; }
 .tc-name.wrap { white-space: normal; font-size: 1.02em; line-height: 1.12; hyphens: manual; overflow-wrap: normal; }
 .tc-name.clamp { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
 .tc-name.wrap.f4 { font-size: .92em; }
-.tc-title { display: none; font-family: var(--font-body); font-style: italic; color: var(--parch-dark); font-size: .95em; line-height: 1.15; margin-top: .1em; }
-.tcard.s-l .tc-title { display: block; }
+.tc-title { display: none; font-family: var(--font-body); font-style: italic; color: var(--banner-sub); font-size: .95em; line-height: 1.15; margin-top: .1em; }
+.tcard.s-l .tc-title:not(:empty) { display: block; }
+
+/* ── editions, legible in a still frame ── */
+/* plain: an honest printed card. Matte: ink rim, printed rules, no shine. */
+/* foil: leafed rim, frame and corner marks; an embossed numeral plate. */
+.tcard.ed-foil, .tcard.ed-holo { --rim-img: var(--metal); }
+.tcard.ed-foil .tc-face, .tcard.ed-holo .tc-face { border-width: max(2px, .26em); }
+.tcard.ed-foil .tc-frame, .tcard.ed-holo .tc-frame {
+  border: .17em solid transparent;
+  background: var(--metal) border-box;
+  -webkit-mask: linear-gradient(#000 0 0) padding-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask: linear-gradient(#000 0 0) padding-box exclude, linear-gradient(#000 0 0);
+}
+.tcard.ed-foil .tc-corner, .tcard.ed-holo .tc-corner {
+  width: 1em; height: 1em; border: 0;
+  background: var(--metal);
+  clip-path: polygon(0 0, 100% 0, 100% 22%, 22% 22%, 22% 100%, 0 100%);
+  filter: drop-shadow(0 .04em 0 rgba(0,0,0,.4));
+}
+.tcard.ed-foil .tc-corner.c2, .tcard.ed-holo .tc-corner.c2 { transform: scaleX(-1); }
+.tcard.ed-foil .tc-corner.c3, .tcard.ed-holo .tc-corner.c3 { transform: scaleY(-1); }
+.tcard.ed-foil .tc-corner.c4, .tcard.ed-holo .tc-corner.c4 { transform: scale(-1, -1); }
+.tcard.ed-foil .tc-plate {
+  background: var(--metal);
+  border-color: rgba(40,26,4,.7);
+  color: var(--metal-ink);
+  box-shadow: inset 0 .08em 0 rgba(255,250,225,.7), inset 0 -.1em 0 rgba(70,45,5,.45), inset 0 0 .3em rgba(90,60,10,.25), 0 .15em .2em rgba(0,0,0,.45);
+}
+.tcard.ed-foil .tc-num, .tcard.ed-holo .tc-num { text-shadow: 0 .05em 0 rgba(255,246,214,.6), 0 -.04em 0 rgba(60,35,0,.35); }
+.tcard.ed-foil .tc-glyph { color: var(--metal-ink); opacity: .8; }
+.tcard.ed-foil .tc-banner, .tcard.ed-holo .tc-banner {
+  border-color: transparent;
+  background: linear-gradient(var(--banner-bg), var(--banner-bg)) padding-box, var(--metal) border-box;
+}
+/* holo: the one rainbow. A spectral rim and a pearl plate with a spectral edge. */
+.tcard.ed-holo { --rim-img: conic-gradient(from calc(200deg + var(--px) * 160deg), var(--spectrum)); }
+.tcard.ed-holo .tc-plate {
+  border-color: transparent;
+  background: var(--pearl) padding-box, conic-gradient(from calc(120deg + var(--px) * 160deg), var(--spectrum)) border-box;
+  color: #231c16;
+  box-shadow: inset 0 .08em 0 rgba(255,255,255,.75), inset 0 -.08em 0 rgba(60,50,70,.25), 0 .15em .2em rgba(0,0,0,.45);
+}
+.tcard.ed-holo .tc-glyph { color: #4a3f55; }
+
+/* ── earned marks: leaf and wax, never light ── */
+/* reversed: the picture hangs upside down; plates and banner stay upright */
+.tcard.reversed .tc-art, .tcard.reversed .tc-sheen { transform: rotate(180deg); }
+/* mended: a gold kintsugi seam across the art, with a dark crack beneath it */
+.tc-mend { position: absolute; inset: var(--art-inset); width: calc(100% - 2 * var(--art-inset)); height: calc(100% - 2 * var(--art-inset)); pointer-events: none; overflow: visible; filter: drop-shadow(0 .03em 0 rgba(0,0,0,.55)); }
+.tc-mend path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.tc-mend-under { stroke: rgba(20,12,6,.7); }
+/* sealed: a small red wax seal pressed into the top corner, clear of plate and banner */
+.tc-seal {
+  position: absolute; top: .42em; right: .42em; width: 2.1em; height: 2.1em; z-index: 1;
+  border-radius: 47% 53% 50% 48% / 52% 46% 54% 48%;
+  background: radial-gradient(circle at 36% 30%, #d0574a 0%, #9e2a22 34%, #6e1610 70%, #4d0d09 100%);
+  box-shadow: inset 0 .08em .06em rgba(255,190,170,.35), inset 0 -.1em .12em rgba(30,0,0,.55), 0 .1em .14em rgba(0,0,0,.5);
+  display: flex; align-items: center; justify-content: center; pointer-events: none;
+}
+.tc-seal::before { content: ''; position: absolute; inset: .3em; border-radius: 50%; box-shadow: inset 0 .05em .04em rgba(40,0,0,.6), 0 .04em 0 rgba(255,170,150,.3); }
+.tc-seal b { font-family: var(--font-glyph); font-weight: 400; font-size: .85em; line-height: 1; color: #5a0f0a; text-shadow: 0 .05em 0 rgba(255,170,150,.35); }
+.tcard.s-xs .tc-seal { top: auto; bottom: .35em; right: .35em; width: 2.6em; height: 2.6em; }
+.tcard.s-xs .tc-seal b { font-size: 1.1em; }
+
+/* upgrade transformation layer */
+.tc-wipe { position: absolute; inset: 0; border-radius: .7em; pointer-events: none; opacity: 0; clip-path: inset(0 100% 0 0); }
+.tc-wipe.to-foil { background: linear-gradient(90deg, rgba(255,246,214,0) 70%, rgba(255,246,214,.55) 97%, rgba(255,246,214,0)), var(--metal); mix-blend-mode: soft-light; }
+.tc-wipe.to-holo { background: var(--fx-glints, none) 0 0 / 3em 3em, linear-gradient(104deg, var(--spectrum)); mix-blend-mode: overlay; }
+
 /* xs: too small to read a name, so the card is numeral + glyph only */
 .tcard.s-xs .tc-banner, .tcard.s-xs .tc-corner { display: none; }
-.tcard.s-xs .tc-plate { min-width: 0; padding: 0 .45em; height: 2.6em; top: .8em; }
+.tcard.s-xs .tc-plate { min-width: 0; padding: 0 .45em; height: 2.6em; top: .6em; }
 .tcard.s-xs .tc-num { font-size: 2em; }
 .tcard.s-xs .tc-glyph { display: none; }
-.tcard.s-xs .tc-face { box-shadow: inset 0 0 0 .3em var(--ink), .12em .35em .5em rgba(0,0,0,.45); }
+.tcard.s-xs .tc-face { border-width: max(2px, .3em); }
 
 /* card back: the same deck seen from behind */
 .tc-back {
@@ -466,6 +691,14 @@ html.fx-still .fx-grain { animation: none; }
   background-size: auto, auto, auto, 120px 120px, auto;
   box-shadow: inset 0 0 0 .22em var(--ink), inset 0 0 0 .55em #1a120d, inset 0 0 0 .66em #b38f2a, inset 0 0 0 .8em #1a120d, inset 0 0 0 .86em rgba(201,162,39,.5), .12em .35em .5em rgba(0,0,0,.45);
 }
+.tc-back-art { position: absolute; inset: .9em; border-radius: .45em; overflow: hidden; display: none; }
+.tcard.back-art .tc-back-art { display: block; }
+.tc-back-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tc-back-body { position: absolute; inset: 0; }
+.tcard.back-art .tc-back .tc-star { display: none; }
+.tcard.back-art .tc-medal { width: 3.4em; height: 3.4em; top: auto; bottom: 1.6em; transform: translateX(-50%); }
+.tcard.back-art .tc-medal span { font-size: 1.8em !important; }
+.tcard.back-art.has-reading .tc-back-art { display: none; }
 .tc-medal {
   position: absolute; left: 50%; top: 50%; width: 4.6em; height: 4.6em; transform: translate(-50%, -50%);
   border-radius: 50%;
@@ -477,6 +710,7 @@ html.fx-still .fx-grain { animation: none; }
 .tc-back .tc-star { position: absolute; left: 50%; width: 1em; height: 1em; transform: translateX(-50%) rotate(45deg); background: var(--leaf); box-shadow: 0 0 0 .08em var(--ink); }
 .tc-back .tc-star.t { top: 1.6em; } .tc-back .tc-star.b { bottom: 1.6em; }
 .tcard.s-xs .tc-medal { width: 4em; height: 4em; } .tcard.s-xs .tc-back .tc-star { display: none; }
+.tcard.s-xs.back-art .tc-medal { width: 3em; height: 3em; bottom: .9em; }
 .tc-reading {
   position: absolute; inset: 1em; border-radius: .5em;
   padding: .9em .9em; overflow: auto;
@@ -489,6 +723,9 @@ html.fx-still .fx-grain { animation: none; }
 .tc-reading h4 { margin: .3em 0 .35em; font-family: var(--font-title); font-weight: 400; color: var(--oxblood); font-size: 1.5em; line-height: 1.05; }
 .tc-reading p { margin: 0; font-family: var(--font-body); font-size: 1.12em; line-height: 1.38; text-align: left; hyphens: auto; -webkit-hyphens: auto; }
 .tcard.s-xs .tc-reading, .tcard.s-s .tc-reading p { display: none; }
+/* the lifted card's reverse is for revision: a comfortable reading size, not a poster */
+.tcard.s-l .tc-reading h4 { font-size: 1.25em; }
+.tcard.s-l .tc-reading p { font-size: .8em; line-height: 1.42; }
 
 /* locked: the deck back, with an invitation */
 .tcard.locked .tc-face { display: none; }
@@ -497,7 +734,10 @@ html.fx-still .fx-grain { animation: none; }
 .tcard.locked .tc-medal span { font-family: var(--font-title); }
 
 /* hit flash overlay */
-.tc-flash { position: absolute; inset: 0; border-radius: .9em; background: #fff8e6; opacity: 0; pointer-events: none; }
+.tc-flash { position: absolute; inset: 0; border-radius: .7em; background: #fff8e6; opacity: 0; pointer-events: none; }
+
+/* grids that deal in when first seen hold their cards until then */
+.pre-deal > * { opacity: 0; }
 
 /* ── one-shot effects ────────────────────────────────────────────────── */
 .fx-float {
@@ -512,6 +752,7 @@ html.fx-still .fx-grain { animation: none; }
 .fx-float.note { color: var(--parch-light); font-family: var(--font-body); font-style: italic; font-size: 20px; }
 .fx-ring { position: fixed; z-index: 9300; pointer-events: none; border-radius: 50%; border: 3px solid #e2c25a; transform: translate(-50%, -50%); box-shadow: inset 0 0 0 1px rgba(26,20,16,.6); }
 .fx-ember { position: fixed; z-index: 9300; pointer-events: none; width: 5px; height: 5px; border-radius: 50%; background: radial-gradient(circle, #fff2c0 0 30%, #e2c25a 55%, rgba(201,162,39,0) 72%); }
+.fx-mote { position: fixed; z-index: 9300; pointer-events: none; border-radius: 50%; background: radial-gradient(circle, #fff6d6 0 28%, #d9b049 58%, rgba(201,162,39,0) 74%); }
 .fx-ink-fresh { opacity: .35; }
 .fx-ink-rest { opacity: 0; }
 
@@ -520,21 +761,64 @@ html.fx-still .fx-grain { animation: none; }
   position: fixed; inset: 0; z-index: 9000;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
   padding: max(20px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
-  background: radial-gradient(60% 45% at 50% 42%, rgba(60,40,18,.55), rgba(7,5,4,.94) 75%);
+  background: radial-gradient(60% 45% at 50% 42%, rgba(60,40,18,.5), rgba(7,5,4,.9) 75%);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background-color .8s ease;
 }
+.fx-reveal.t-foil, .fx-reveal.t-upgrade { background: radial-gradient(60% 45% at 50% 42%, rgba(52,34,14,.5), rgba(6,4,3,.93) 72%); }
+.fx-reveal.t-holo { background: radial-gradient(60% 45% at 50% 42%, rgba(40,28,14,.45), rgba(5,4,3,.95) 70%); }
+/* holo: the room dims further */
+.fx-reveal::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(48% 40% at 50% 42%, transparent 30%, rgba(2,1,1,.75) 100%); opacity: 0; transition: opacity 1.2s ease; }
+.fx-reveal.dim::before { opacity: 1; }
+/* lamp light from above: a pool on the felt, not a glow on the card */
+.fx-reveal-lamp { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(38% 30% at 50% 38%, rgba(255,214,150,.13), rgba(255,214,150,0) 72%); opacity: 0; transition: opacity .9s ease; }
+.fx-reveal.lit .fx-reveal-lamp { opacity: 1; }
+.fx-reveal.t-plain .fx-reveal-lamp, .fx-reveal.t-return .fx-reveal-lamp { background: radial-gradient(38% 30% at 50% 38%, rgba(255,214,150,.07), rgba(255,214,150,0) 72%); }
 .fx-reveal .tcard { z-index: 1; }
-.fx-reveal-cap { text-align: center; max-width: min(92vw, 460px); padding: 12px 18px; opacity: 0; transform: translateY(10px); transition: opacity .3s ease-out, transform .38s var(--ease-back); }
+.fx-reveal-cap { position: relative; z-index: 1; text-align: center; max-width: min(92vw, 460px); padding: 12px 18px; opacity: 0; transform: translateY(10px); transition: opacity .3s ease-out, transform .38s var(--ease-back); }
 .fx-reveal-cap.shown { opacity: 1; transform: none; }
 .fx-reveal-cap .cap { font-family: var(--font-title); font-size: 26px; line-height: 1.1; color: var(--ink); margin: 0; }
 .fx-reveal-cap .sub { font-family: var(--font-body); font-style: italic; font-size: 18px; line-height: 1.35; margin: 4px 0 0; color: #3a2a1a; }
-.fx-reveal-hint { font-family: var(--font-body); font-style: italic; font-size: 16px; color: var(--parch-dark); opacity: 0; transition: opacity .6s; }
+.fx-reveal-hint { position: relative; z-index: 1; font-family: var(--font-body); font-style: italic; font-size: 16px; color: var(--parch-dark); opacity: 0; transition: opacity .6s; }
 .fx-reveal.ready .fx-reveal-hint { opacity: .85; }
+
+/* ── a card lifted out of the deck ───────────────────────────────────── */
+.fx-lift { position: fixed; inset: 0; z-index: 8500; background: rgba(7,5,4,.9); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
+.fx-lift-stage { display: flex; justify-content: center; }
+.fx-lift .tcard { cursor: pointer; }
+.fx-lift .tcard:focus-visible { outline: none; }
+.fx-lift-hint { margin: 0; font-style: italic; font-size: 15px; color: var(--parch-dark); text-align: center; }
+.fx-lift-note { margin: 0; max-width: min(92vw, 420px); font-size: 16px; line-height: 1.35; color: var(--parch-light); text-align: center; }
+.fx-lift-row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+
+/* ── deck style chooser ──────────────────────────────────────────────── */
+.fx-chooser { position: fixed; inset: 0; z-index: 8800; background: rgba(7,5,4,.78); display: flex; align-items: flex-end; justify-content: center; }
+.fx-chooser-panel { width: min(640px, 100%); max-height: 92dvh; overflow: auto; border-radius: 10px 10px 0 0; padding: 18px 16px max(16px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
+.fx-chooser-panel h3 { margin: 0; font-size: 28px; }
+.fx-chooser-lede { margin: 0; font-style: italic; color: var(--parch-dark); font-size: 16px; }
+.fx-chooser-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (min-width: 620px) { .fx-chooser-grid { grid-template-columns: repeat(4, 1fr); } .fx-chooser { align-items: center; } .fx-chooser-panel { border-radius: 10px; } }
+.fx-style-opt {
+  display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 8px 10px;
+  background: rgba(26,20,16,.6); border: 1.5px solid rgba(201,162,39,.25); border-radius: 6px;
+  color: var(--parch); font-family: var(--font-body); text-align: center; cursor: pointer;
+}
+.fx-style-opt:hover { border-color: rgba(201,162,39,.6); }
+.fx-style-opt.on { border-color: var(--gold-light); background: rgba(60,44,20,.55); }
+.fx-style-opt .tcard { pointer-events: none; }
+.fx-style-text { display: flex; flex-direction: column; gap: 2px; }
+.fx-style-text b { font-family: var(--font-title); font-weight: 400; font-size: 20px; color: var(--gold-light); line-height: 1.1; }
+.fx-style-text span { font-size: 14px; line-height: 1.3; color: var(--parch-dark); }
+.fx-style-in { font-style: italic; color: var(--gold-light); font-size: 13px; }
+.fx-chooser-foot { display: flex; justify-content: center; }
 
 /* ── stillness ───────────────────────────────────────────────────────── */
 html.fx-still .tc-wobble,
-html.fx-still .tc-sheen { animation: none !important; }
-html.fx-still .tc-flip, html.fx-still .tc-tilt { transition: none; }
+html.fx-still .tc-sheen > i { animation: none !important; }
+html.fx-still .tc-flip, html.fx-still .tc-tilt, html.fx-still .tc-lift, html.fx-still .tc-shadow { transition: none; }
 html.fx-still .tcard { --rx: 0deg !important; --ry: 0deg !important; }
+html.fx-still .tcard.lifted .tc-lift, html.fx-still .tcard.risen .tc-lift { transform: none; }
 html.fx-still .btn { transition: none; }
+html.fx-still .fx-soft { transition: none; }
+@media (prefers-reduced-motion: reduce) { .fx-soft { transition: none; } }

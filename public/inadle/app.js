@@ -26,14 +26,22 @@ const FX = window.FX || {
   card: o => { const d = h("div", { class: "tcard s-" + (o.size || "m") }, o.locked ? "?" : o.name || ""); d.flip = noop; d.setEdition = () => d; d.setArt = () => d; return d; },
   reveal: noop, deal: noop, enter: noop, leave: noop, shake: noop, flash: noop, punch: noop, burst: noop, float: noop,
   typeIn: (el, t) => { el.textContent = t; return Promise.resolve(el); }, embers: noop, toast: noop, settings: { crt: true, motion: true, sound: true }, set() {},
+  art: { load: noop, url: () => null, title: () => null, available: false, styles: [], onChange() {} }, artImg: () => null,
+  lift() {}, pick: noop, dealWhenSeen() {}, chooseStyle: noop, mark: noop,
 };
+/* Art for the chosen deck style; null when there is none (the procedural faces stand in). */
+const artUrl = key => FX.art.url(key);
+const medalFace = (id, glyph) => [g(glyph), FX.artImg("extra:relic_" + id, "medal-art")];
 const SFX = window.SFX || { play() {} };
 const sfx = n => { try { SFX.play(n); } catch {} };
 
-const APP_VERSION = "4";
+const APP_VERSION = "5";
 const R = window.Run;
-let C, DX, ART = { dx: {}, extras: {} }, meta, run = null, screen = "title", ctx = { items: [], state: {}, ref: "" };
-let L;            // study lists: mode -> day indices
+let C, DX, meta, run = null, screen = "title", ctx = { items: [], state: {}, ref: "" };
+let lay = null;          // the spread being laid: { seed, at: {past|present|future: {dx, rev}|null}, held, dealt }
+let speak = null;        // what the last action made the spread say: { lines: Map(note -> line), spoke: [pos], mended: [pos], candles }
+let pendingMarks = [];   // Mended / Sealed moments waiting for a quiet beat
+let L;           // study lists: mode -> day indices
 let study = null; // { mode, idx }
 
 /* ---------------- history from the existing per-puzzle keys ---------------- */
@@ -88,20 +96,22 @@ function onPlayed(f, enc) {
 async function boot() {
   try { C = await (await fetch("content.json", { cache: "no-cache" })).json(); }
   catch { $("#app").append(h("p", { class: "empty" }, "The cards are still being written. Check back soon.")); return; }
-  try { const r = await fetch("art/manifest.json", { cache: "no-cache" }); if (r.ok) { const m = await r.json(); ART = { dx: m.dx || {}, extras: m.extras || {} }; } } catch {}
+  try { await FX.art.load(); } catch {}
+  // A new style reprints the cards already on screen; the title has none, so redraw it for its art.
+  FX.art.onChange(() => { if (screen === "title") render(); });
   C.dx.forEach(d => { d.name = demojibake(d.name); d.alt = demojibake(d.alt || ""); });
   DX = Object.fromEntries(C.dx.map(d => [d.id, d]));
   L = { case: [], groups: [], duel: [] };
   C.days.forEach((d, i) => { if (d.case) L.case.push(i); if (d.groups?.length === 4) L.groups.push(i); if (d.duel?.length) L.duel.push(i); });
-  meta = Object.assign(R.newMeta(), store.get("meta", {}));
+  meta = R.migrateMeta(store.get("meta", {}));
   importHistory();
   try { FX.init(); } catch {}
   $("#fb-cancel").onclick = () => $("#fb").close();
   $("#fb").addEventListener("close", () => rec?.stop());
   setupMic();
   if (testHook()) return;
-  run = store.get("run", null);
-  if (run && (run.v !== 1 || !run.map)) run = null;
+  run = R.migrateRun(store.get("run", null));
+  if (run && (typeof run.v !== "number" || run.v > 2 || !run.map)) run = null;
   addEventListener("hashchange", route);
   route(true);
 }
@@ -139,17 +149,67 @@ function importHistory() {
 function save() { store.set("run", run); store.set("meta", meta); }
 function dispatch(action) {
   const before = run;
+  const deckBefore = { ...meta.deck };
+  const marksBefore = JSON.parse(JSON.stringify(meta.marks || {}));
   const r = R.act(run, action, env());
   run = r.run;
   meta = R.applyFx(meta, r.fx, run);
   r.fx.filter(f => f.type === "played").forEach(f => onPlayed(f, run.enc || before.enc));
+  speak = spreadSpeech(r.fx, before, run);
   save();
   render();
-  present(r.fx, before);
+  present(r.fx, before, deckBefore, marksBefore);
+}
+
+/* The spread's notes, told with the card that caused them. Everything after the colon is run.js's
+   own sentence; only the card's name and the position are added. */
+const POS_KEY = { Past: "past", Present: "present", Future: "future" };
+const cardTitle = dx => (FX.art.title && FX.art.title(String(dx))) || DX[dx].name;
+function spreadSpeech(fx, before, after) {
+  const out = { lines: new Map(), spoke: [], mended: [], candles: null };
+  const b = before && before.spread, a = after && after.spread;
+  if (!a) return out;
+  if (b) {
+    for (const s of R.SLOTS) {
+      const x = b[s], y = a[s];
+      if (!x || !y || y.rev) continue;
+      const mendedNow = y.mendUsed && !x.mendUsed;
+      if (mendedNow) out.mended.push(s);
+      if (y.speaks - (mendedNow ? 1 : 0) < x.speaks) out.spoke.push(s);
+    }
+    if (a.candles < b.candles) out.candles = { from: b.candles, to: a.candles };
+  }
+  for (const f of fx) {
+    if (f.type !== "note") continue;
+    let m = /^(Past|Present|Future): (.+)$/.exec(f.text);
+    if (m && a[POS_KEY[m[1]]]) {
+      const s = POS_KEY[m[1]], who = cardTitle(a[s].dx);
+      out.lines.set(f.text, out.spoke.includes(s) ? `${who} speaks from the ${m[1]}: ${m[2]}` : `${who}, in the ${m[1]}: ${m[2]}`);
+      continue;
+    }
+    m = /^Mended \((Past|Present|Future)\): (.+)$/.exec(f.text);
+    if (m && a[POS_KEY[m[1]]]) out.lines.set(f.text, `${cardTitle(a[POS_KEY[m[1]]].dx)}, mended, in the ${m[1]}: ${m[2]}`);
+  }
+  return out;
 }
 
 /* ---------------- presentation of outcomes ---------------- */
-function present(fx, before) {
+function present(fx, before, deckBefore, marksBefore) {
+  // A card in the spread speaks: the little card lifts and turns, a soft bell, and the line in the dock.
+  if (speak && (speak.spoke.length || speak.mended.length)) {
+    sfx("bell");
+    [...speak.spoke, ...speak.mended].forEach((s, i) => {
+      const el = document.querySelector(`#bar .sp-mini[data-pos="${s}"]`);
+      if (el) setTimeout(() => { el.classList.add("speaking"); setTimeout(() => el.classList.remove("speaking"), 1300); }, i * 160);
+    });
+  }
+  if (speak && speak.candles) {
+    document.querySelectorAll("#bar .candle").forEach((el, i) => { if (i >= speak.candles.to && i < speak.candles.from) el.classList.add("snuffed"); });
+  }
+  if (fx.some(f => f.type === "laid") && run && run.spread) {
+    sfx("deal");
+    FX.deal(document.querySelectorAll("#bar .sp-mini .sp-card"), { stagger: 110, from: "below", silent: true });
+  }
   const heartEls = [...document.querySelectorAll("#bar .hearts .heart")];
   for (const f of fx) {
     if (f.type === "hurt") {
@@ -166,22 +226,65 @@ function present(fx, before) {
     if (f.type === "talisman") sfx("reveal");
   }
   const end = fx.find(f => f.type === "end");
-  if (end) { if (end.outcome === "victory") { sfx("win"); FX.embers(); } else sfx("lose"); }
+  // Victory keeps its chord and its lamp-lit mood; motes and rings belong to holo cards alone.
+  if (end) { if (end.outcome === "victory") sfx("win"); else sfx("lose"); }
   const cards = fx.filter(f => f.type === "card");
-  const enc = run.enc || before.enc;
+  // in Study the encounter lives in studyRun, and there may be no Reading at all
+  const cur = screen === "study" && studyRun ? studyRun : run;
+  const enc = (cur && cur.enc) || (before && before.enc);
+  let revealed = null;
   if (enc && enc.kind === "case" && enc.done && enc.won && cards.length) {
     const c = cards[0];
     const cap = c.isNew ? (enc.final ? "Grand Rounds, named" : "A new card") : c.upgraded ? `Raised to ${c.edition}` : "Already in your deck";
     const at = `Named on clue ${enc.shown}` + (c.edition !== "plain" ? ` · ${c.edition}` : "");
     sfx("right");
-    FX.reveal(cardOpts(c.dx, run.study ? meta.deck[c.dx] : c.edition), { caption: cap, sub: at });
+    // New cards get the ceremony of their rarity; a raised card is transformed from what she
+    // held; a card already held at this edition is shown quietly, as she owns it.
+    const held = meta.deck[c.dx] || c.edition;
+    // The reveal shows the card with the marks it had before; a new mark gets its own moment after.
+    const was = (marksBefore && marksBefore[c.dx]) || {};
+    const marks = { mended: !!was.mended, sealed: !!was.sealed };
+    if (cur.study || (!c.isNew && !c.upgraded)) revealed = FX.reveal(cardOpts(c.dx, held, marks), { caption: cap, sub: at, quiet: true });
+    else revealed = FX.reveal(cardOpts(c.dx, c.edition, marks), { caption: cap, sub: at, from: c.upgraded ? (deckBefore && deckBefore[c.dx]) || "plain" : null });
   } else if (enc && enc.kind === "case" && enc.done && !enc.won) {
     sfx("lose");
   }
   if (enc && enc.kind === "groups" && enc.done && enc.won) sfx("win");
+  if (marksBefore) {
+    for (const c of cards) {
+      const now = (meta.marks || {})[c.dx] || {}, was = marksBefore[c.dx] || {};
+      if (now.mended && !was.mended && !pendingMarks.some(p => p.dx === c.dx && p.mark === "mended")) pendingMarks.push({ dx: c.dx, mark: "mended" });
+      if (now.sealed && !was.sealed && !pendingMarks.some(p => p.dx === c.dx && p.mark === "sealed")) pendingMarks.push({ dx: c.dx, mark: "sealed" });
+    }
+  }
+  flushMarks(revealed);
 }
 
-const cardOpts = (dx, edition, extra = {}) => ({ name: DX[dx].name, title: ART.dx[dx]?.title, cat: DX[dx].cat, art: ART.dx[dx]?.art || null, edition: edition || "plain", ...extra });
+/* Mended and Sealed are earned: each gets a short moment on the card itself, after the normal reveal,
+   and never in the middle of an encounter (a differential holds them until its score is shown). */
+const MARK_WHY = {
+  mended: "You missed this card once. Now you have named it.",
+  sealed: "Named at Grand Rounds.",
+};
+let marksPlaying = false;
+function flushMarks(after) {
+  if (marksPlaying || !pendingMarks.length) return;
+  const r = run;
+  if (screen === "run" && r && r.phase === "enc" && r.enc && !r.enc.done) return;
+  marksPlaying = true;
+  (after || Promise.resolve()).then(async () => {
+    while (pendingMarks.length) {
+      const m = pendingMarks.shift();
+      if (!DX[m.dx]) continue;
+      const mk = (meta.marks || {})[m.dx] || {};
+      await FX.mark(cardOpts(m.dx, meta.deck[m.dx] || "plain", { mended: m.mark === "mended" ? false : !!mk.mended, sealed: m.mark === "sealed" ? false : !!mk.sealed }),
+        { mark: m.mark, caption: m.mark === "mended" ? "Mended" : "Sealed", sub: MARK_WHY[m.mark] });
+    }
+  }).finally(() => { marksPlaying = false; });
+}
+
+const marksOf = dx => (meta && meta.marks && meta.marks[dx]) || {};
+const cardOpts = (dx, edition, extra = {}) => ({ name: DX[dx].name, cat: DX[dx].cat, artKey: "dx:" + dx, edition: edition || "plain", mended: !!marksOf(dx).mended, sealed: !!marksOf(dx).sealed, ...extra });
 
 /* ---------------- render ---------------- */
 function render() {
@@ -194,6 +297,7 @@ function render() {
   if (screen === "study") { renderMiniBar(bar, "Study"); return renderStudy(app); }
   if (screen === "run") {
     if (!run) return go("title");
+    if (run.phase === "spread") { renderLayBar(bar); return renderLay(app); }
     if (run.phase === "end") { renderMiniBar(bar, "The reading"); return renderEnd(app); }
     renderBar(bar);
     if (run.phase === "reward") return renderReward(app);
@@ -203,8 +307,8 @@ function render() {
 }
 
 /* ---------------- top bar ---------------- */
-const TAL_GLYPH = { lantern: "☼", hourglass: "⧗", smelling_salts: "⚱", reflex_hammer: "⚒", owl_feather: "➶", pocket_manual: "❡", tea_cup: "☕", magnifier: "⌕", stethoscope: "∿", quill: "✒", prism: "◬", compass: "✥", lucky_coin: "◎", silver_bell: "♪" };
-const TIN_GLYPH = { second_opinion: "❷", differential_list: "≡", steady_hand: "✋", tonic: "✚" };
+const TAL_GLYPH = { lantern: "☼", hourglass: "⧗", smelling_salts: "⚱", reflex_hammer: "⚒", owl_feather: "➶", tea_cup: "☕", magnifier: "⌕", stethoscope: "∿", quill: "✒", prism: "◬", silver_bell: "♪" };
+const TIN_GLYPH = { second_opinion: "❷", steady_hand: "✋", tonic: "✚" };
 const KIND_GLYPH = { case: "⚕", groups: "❖", duel: "⚖", rest: "☾", shop: "⚗", event: "✣", final: "☉" };
 const g = s => s + "︎";
 const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
@@ -235,7 +339,7 @@ function renderBar(bar) {
     }));
   const ladder = h("span", { class: "ladder", role: "img", "aria-label": `Row ${row + 1} of ${R.ROWS + 1}` },
     ...Array.from({ length: R.ROWS + 1 }, (_, i) => h("i", { class: i < row ? "past" : i === row ? "here" : "" })));
-  const where = h("span", { class: "where", title: "Your place on the spread" }, h("b", {}, row < 0 ? "–" : ROMAN[row + 1]), h("small", {}, "of IX"));
+  const where = h("span", { class: "where", "aria-hidden": "true" }, h("b", {}, row < 0 ? "–" : ROMAN[row + 1]));
   bar.append(
     h("div", { class: "bar-row" },
       h("button", { class: "icon-btn", "aria-label": "Menu", onclick: openMenu }, g("☰")),
@@ -247,43 +351,119 @@ function renderBar(bar) {
     h("div", { class: "bar-row second" },
       h("span", { class: "talismans", role: "group", "aria-label": "Talismans" },
         run.talismans.length ? run.talismans.map(id => h("button", { class: "medal", "aria-label": R.TALISMANS[id].name, onclick: () => itemSheet("talisman", id) },
-          ART.extras["relic_" + id] ? h("img", { src: ART.extras["relic_" + id], alt: "" }) : g(TAL_GLYPH[id])))
-          : h("span", { class: "none" }, "No talismans yet")),
+          medalFace(id, TAL_GLYPH[id])))
+          : null),
       h("span", { class: "spacer" }),
-      costChip(),
       fb));
+  const strip = spreadStrip();
+  if (strip) bar.append(strip);
 }
 
-/* What the current encounter is costing her, in one compact chip. */
-function costChip() {
+/* The one cost indicator: a heart and a number beside the control she is about to use. In a
+   consultation it follows the diagnosis she has highlighted, so a Past card's cover shows before she
+   commits. Tap it for the sentence. */
+function costChip(guess) {
   const enc = run.enc;
-  if (run.phase !== "enc" || !enc || enc.done) return null;
-  let label, risky = false, title;
+  if (run.study || run.phase !== "enc" || !enc || enc.done) return null;
+  const el = h("button", { class: "cost", type: "button", onclick: () => sheet(h("div", { class: "sheet-body" }, h("p", { class: "effect" }, el.title))) });
+  fillCostChip(el, guess);
+  return el;
+}
+function fillCostChip(el, guess) {
+  const enc = run.enc;
+  let label, risky = false, title, past = false;
   if (enc.kind === "case") {
-    const p = R.previewCase(run);
+    const p = R.previewCase(run, guess ? guess.cat : null);
+    past = pastCovers(p);
     risky = p.other.cost > 0;
-    label = p.inChapter.cost === p.other.cost ? `miss ${p.other.cost ? "−" + p.other.cost : "free"}` : p.inChapter.cost === 0 ? `off-chapter −${p.other.cost}` : `miss −${p.inChapter.cost} / −${p.other.cost}`;
-    title = caseCostSentence(p);
+    const n = c => c ? "−" + c : "0";
+    label = p.inChapter.cost === p.other.cost ? n(p.other.cost) : `${n(p.inChapter.cost)}/${n(p.other.cost)}`;
+    title = caseCostSentence(p, guess);
   } else if (enc.kind === "groups" || enc.kind === "duel") {
     const p = R.previewMistake(run);
     risky = p.cost > 0;
-    label = p.cost ? `miss −${p.cost}` : "miss free";
+    label = p.cost ? "−" + p.cost : "0";
+    past = p.cause === "past";
     title = mistakeSentence(p, enc.kind);
-  } else return null;
-  return h("span", { class: "cost" + (risky ? " risky" : ""), title, "aria-label": title }, h("i", { class: "heart" + (risky ? "" : " gone") }), label);
+  } else { el.hidden = true; return; }
+  el.className = "cost" + (risky ? " risky" : "") + (past ? " past" : "");
+  el.title = title; el.setAttribute("aria-label", title);
+  el.replaceChildren(h("i", { class: "heart" + (risky ? "" : " gone") }), h("b", {}, label));
 }
-const CAUSE_SHORT = { glance: "right chapter, glancing", free: "thinking aloud", hammer: "Reflex Hammer", steady: "Steady Hand", cap: "this case has taken its 3" };
-function caseCostSentence(p) {
+const pastCovers = p => p.inChapter.cause === "past" || p.other.cause === "past";
+const CAUSE_SHORT = { glance: "right chapter, glancing", free: "thinking aloud", hammer: "Reflex Hammer", steady: "Steady Hand", cap: "this case has taken its 3", past: "your Past card" };
+/* p: previewCase(run, chapter of the highlighted diagnosis); guess: that diagnosis, or null. */
+function caseCostSentence(p, guess) {
   const last = p.other.last && p.other.cause !== "cap" ? " This is the last clue: running out costs 1 more." : "";
-  if (!p.inChapter.cost && !p.other.cost) return `A wrong guess now costs nothing (${CAUSE_SHORT[p.other.cause]}).` + last;
-  if (p.inChapter.cost === p.other.cost) return `A wrong guess now costs ${p.other.cost} composure.` + last;
-  const inPart = p.inChapter.cost ? `costs ${p.inChapter.cost}` : "is free";
-  return `A wrong guess in the right chapter ${inPart}; any other costs ${p.other.cost} composure.` + last;
+  const part = p.other.cause === "past" && p.other.cost > 0 ? " Your Past card covers part of it." : "";
+  const who = guess ? `If ${guess.name} is wrong, it` : "A wrong guess now";
+  let s;
+  if (!p.inChapter.cost && !p.other.cost) s = `${who} costs nothing (${CAUSE_SHORT[p.other.cause] || CAUSE_SHORT[p.inChapter.cause]}).`;
+  else if (p.inChapter.cost === p.other.cost) s = `${who} costs ${p.other.cost} composure.` + part;
+  else s = guess ? `${who} costs ${p.inChapter.cost ? p.inChapter.cost + " composure" : "nothing"} if it shares the answer's chapter, ${p.other.cost} if not.` + part
+    : `A wrong guess in the right chapter ${p.inChapter.cost ? "costs " + p.inChapter.cost : "is free"}; any other costs ${p.other.cost} composure.`;
+  // Nothing highlighted yet: say plainly where her Past card would help.
+  if (!guess && p.past && p.past.other.cost < p.other.cost) {
+    s += ` A guess from ${FX.chapter(p.past.cat).short || p.past.cat} costs ${p.past.other.cost ? "at most " + p.past.other.cost : "nothing"} (your Past card).`;
+  }
+  return s + last;
+}
+/* For the autocomplete: does her Past card cover a miss on this diagnosis? */
+function pastTag(d) {
+  const base = R.previewCase(run);
+  if (!base.past || d.cat !== base.past.cat) return null;
+  const p = R.previewCase(run, d.cat);
+  if (!pastCovers(p)) return null;
+  return p.other.cost ? `Past covers part` : "Past: a miss is free";
 }
 function mistakeSentence(p, kind) {
   const what = kind === "groups" ? "A wrong group" : "A miss";
-  if (!p.cost) return `${what} now is free (${p.cause === "steady" ? "Steady Hand" : kind === "groups" ? "first mistake on the board" : "first miss in a differential"}).`;
+  if (!p.cost) return `${what} now is free (${p.cause === "steady" ? "Steady Hand" : p.cause === "past" ? "your Past card holds one of these chapters" : kind === "groups" ? "first mistake on the board" : "first miss in a differential"}).`;
   return `${what} now costs ${p.cost} composure.`;
+}
+
+/* ---------------- the spread in play: a slim strip under the bar ---------------- */
+function spreadStrip() {
+  if (!run.spread || run.phase === "spread" || run.phase === "end") return null;
+  const pv = R.previewSpread(run);
+  if (!pv.laid) return null;
+  const row = h("div", { class: "bar-row spread-row", role: "group", "aria-label": "Your spread" });
+  R.SLOTS.forEach(s => {
+    const sl = pv.slots[s];
+    if (!sl) { row.append(h("span", { class: "sp-mini none", "aria-hidden": "true" }, h("span", { class: "sp-card" }, h("i", { class: "sp-ghost" })), h("small", {}, R.POSITIONS[s].name))); return; }
+    const count = sl.rev ? (pv.rev[R.POSITIONS[s].kind] || 0) : sl.speaks;
+    const c = FX.card(cardOpts(sl.dx, sl.edition, { size: "xs", reversed: sl.rev, quiet: true }));
+    row.append(h("button", { class: `sp-mini st-${sl.status}`, "data-pos": s, "aria-label": `${sl.position}: ${DX[sl.dx].name}. ${sl.why}`, onclick: () => spreadSheet(s) },
+      h("span", { class: "sp-card" }, c), h("small", {}, sl.position), h("b", { class: "sp-count" + (sl.rev ? " rev" : "") }, String(count))));
+  });
+  row.append(h("span", { class: "spacer" }), candleButton(pv));
+  return row;
+}
+function candleButton(pv) {
+  const n = R.NUM.candles;
+  return h("button", { class: "candles", "aria-label": `${pv.candles} of ${n} candles left`, onclick: () => candleSheet() },
+    ...Array.from({ length: n }, (_, i) => h("i", { class: "candle" + (i < pv.candles ? " lit" : "") })));
+}
+function candleSheet() {
+  const pv = R.previewSpread(run);
+  sheet(h("div", { class: "sheet-body" },
+    h("div", { class: "sheet-head" }, h("span", { class: "candles big", "aria-hidden": "true" }, ...Array.from({ length: R.NUM.candles }, (_, i) => h("i", { class: "candle" + (i < pv.candles ? " lit" : "") }))),
+      h("div", {}, h("h3", {}, "Candles"), h("div", { class: "muted kind" }, `${pv.candles} of ${R.NUM.candles} left this Reading`))),
+    h("p", { class: "effect" }, pv.candlesRule)));
+}
+/* One laid card: its rule, why it has or has not spoken, and what its marks do. All text from run.js. */
+function spreadSheet(s) {
+  const pv = R.previewSpread(run), sl = pv.slots[s];
+  if (!sl) return;
+  const c = FX.card(cardOpts(sl.dx, sl.edition, { size: "s", reversed: sl.rev, quiet: true }));
+  sheet(h("div", { class: "sheet-body sp-sheet" },
+    h("div", { class: "sheet-head" }, c,
+      h("div", {}, h("div", { class: "muted kind" }, sl.position + (sl.rev ? ", reversed" : "")), h("h3", {}, DX[sl.dx].name), h("div", { class: "muted kind" }, sl.cat))),
+    h("p", { class: "effect" }, sl.rule),
+    h("p", { class: "sp-status st-" + sl.status }, sl.why),
+    h("ul", { class: "sp-marks" }, sl.marks.map(m => h("li", {}, m.rule))),
+    !sl.rev && sl.status !== "spent" && (s === "past" || s === "present") ? h("p", { class: "muted small" }, `${pv.candles} of ${R.NUM.candles} candles left. ${pv.candlesRule}`) : null,
+    h("p", { class: "muted small" }, R.SPREAD_TEXT.touch)));
 }
 
 /* Bottom sheet: exact effect of a talisman or tincture, in one sentence. */
@@ -292,7 +472,7 @@ function itemSheet(type, id) {
   const usable = type === "tincture" && run && !run.outcome && tinctureUsable(id);
   const pairs = type === "talisman" ? (T.pairs || []).map(p => R.TALISMANS[p].name) : [];
   sheet(h("div", { class: "sheet-body" },
-    h("div", { class: "sheet-head" }, h("span", { class: "medal big" }, ART.extras["relic_" + id] ? h("img", { src: ART.extras["relic_" + id], alt: "" }) : g(type === "talisman" ? TAL_GLYPH[id] : TIN_GLYPH[id])),
+    h("div", { class: "sheet-head" }, h("span", { class: "medal big" }, medalFace(id, type === "talisman" ? TAL_GLYPH[id] : TIN_GLYPH[id])),
       h("div", {}, h("h3", {}, T.name), h("div", { class: "muted kind" }, type === "talisman" ? "Talisman, always on" : "Tincture, used once"))),
     h("p", { class: "effect" }, T.desc),
     T.flavour ? h("p", { class: "flavour" }, T.flavour) : null,
@@ -306,7 +486,6 @@ function tinctureUsable(id) {
   if (R.TINCTURES[id].where === "case") {
     if (!(enc && enc.kind === "case" && !enc.done)) return false;
     if (id === "second_opinion" && enc.chapter) return false;
-    if (id === "differential_list" && enc.narrowed) return false;
     return true;
   }
   if (id === "tonic") return run.hp < run.maxHp;
@@ -346,7 +525,25 @@ function settingsBlock() {
     box.onchange = () => { FX.set(key, box.checked); sfx("tap"); };
     return h("label", { class: "toggle", for: "set-" + key }, box, h("span", {}, label));
   };
-  return h("div", { class: "settings" }, row("sound", "Sound"), row("crt", "Film finish"), row("motion", "Motion"));
+  return h("div", { class: "settings" }, row("sound", "Sound"), row("crt", "Film finish"), row("motion", "Motion"), styleButton());
+}
+const chooseDeckStyle = () => FX.chooseStyle({ nameFor: id => DX[id] ? { name: DX[id].name, cat: DX[id].cat } : null });
+function styleButton() {
+  if (!FX.art.available) return null;
+  const cur = FX.art.styles.find(s => s.id === FX.art.current);
+  return h("button", { class: "btn ghost small style-btn", onclick: () => { closeSheet(); sfx("tap"); chooseDeckStyle(); } },
+    "Deck style", cur ? h("small", {}, " · " + cur.name) : null);
+}
+/* Offered once, gently, the first time printed art exists: a note on the title, never a modal. */
+function styleOffer() {
+  if (!FX.art.available || FX.settings.styleOffered || FX.art.styles.length < 2) return null;
+  FX.set("styleOffered", true);
+  const note = h("div", { class: "style-offer plate" },
+    h("p", {}, "The deck has been printed in ", FX.art.styles.length === 4 ? "four" : FX.art.styles.length, " styles."),
+    h("div", { class: "row" },
+      h("button", { class: "btn small", onclick: () => { note.remove(); chooseDeckStyle(); } }, "Choose a style"),
+      h("button", { class: "btn ghost small", onclick: () => { note.remove(); sfx("tap"); } }, "Not now")));
+  return note;
 }
 
 /* ---------------- title ---------------- */
@@ -356,9 +553,10 @@ function renderTitle(app) {
   const depthPick = meta.depthUnlocked > 0 ? depthPicker() : null;
   const owned = Object.keys(meta.deck).length;
   app.append(h("section", { class: "title" },
-    ART.extras.title ? h("img", { class: "title-art", src: ART.extras.title, alt: "" }) : null,
+    artUrl("extra:title") ? h("div", { class: "art-box title-art" }, FX.artImg("extra:title", "", { retina: true, eager: true })) : null,
     h("h1", { class: "h-title" }, "inadle"),
     h("p", { class: "h-sub" }, "A reading in diagnoses."),
+    styleOffer(),
     h("div", { class: "title-actions" },
       active ? h("button", { class: "btn primary", onclick: () => go("run") }, "Continue the reading") : null,
       h("button", { class: "btn" + (active ? "" : " primary"), onclick: e => {
@@ -389,19 +587,255 @@ function beginReading() {
   go("run");
 }
 
+/* ---------------- laying the spread ----------------
+   Five dealt cards in a shallow fan; three places on a dark cloth. Pick a card up and set it down
+   (tap, then tap a place; or drag). Tap a laid card to turn it reversed; the corner button takes it
+   back. Every line about what a card will do comes from layPreview, so it cannot disagree with play. */
+function renderLayBar(bar) {
+  bar.append(h("div", { class: "bar-row" },
+    h("button", { class: "icon-btn", "aria-label": "Menu", onclick: openMenu }, g("☰")),
+    h("span", { class: "spacer" }),
+    hearts(run.hp, run.maxHp),
+    feedbackButton()));
+}
+const layChoice = () => Object.fromEntries(R.SLOTS.map(s => [s, lay.at[s] ? { dx: lay.at[s].dx, rev: !!lay.at[s].rev } : null]));
+const laidAt = dx => R.SLOTS.find(s => lay.at[s] && lay.at[s].dx === dx) || null;
+function renderLay(app) {
+  FX.setMood("map");
+  if (!lay || lay.seed !== run.seed) lay = { seed: run.seed, at: { past: null, present: null, future: null }, held: null, dealt: false };
+  const firstTime = !(meta.tips && meta.tips.spread);
+  const moving = () => FX.settings.motion;
+
+  // "As last time": the cards she laid last Reading, where they were, if they have been dealt again.
+  const last = meta.lastSpread;
+  const again = last && R.SLOTS.some(s => last[s] && run.dealt.some(d => d.dx === last[s].dx)) ? h("button", { class: "btn ghost small", onclick: () => {
+    R.SLOTS.forEach(s => { lay.at[s] = last[s] && run.dealt.some(d => d.dx === last[s].dx) ? { dx: last[s].dx, rev: !!last[s].rev } : null; });
+    lay.held = null; sfx("deal"); update(true);
+  } }, "As last time") : null;
+
+  const head = h("header", { class: "lay-head" },
+    h("div", { class: "lay-title" }, h("h2", { class: "screen-title" }, "The spread"), again),
+    firstTime ? h("p", { class: "lede" }, "Five of your cards are dealt. Lay up to three, or none.") : null);
+
+  // the cloth and its three places
+  const seatsRow = h("div", { class: "places" }), linesBox = h("div", { class: "place-lines" });
+  const cloth = h("div", { class: "cloth" }, seatsRow, linesBox);
+  const places = {};
+  R.SLOTS.forEach((s, i) => {
+    const seat = h("div", { class: "seat", role: "button", tabindex: "0", "data-pos": s, "aria-label": R.POSITIONS[s].name },
+      h("span", { class: "seat-mark", "aria-hidden": "true" }, ROMAN[i + 1]));
+    const back = h("button", { class: "take-back", "aria-label": `Take back the ${R.POSITIONS[s].name} card`, onclick: e => { e.stopPropagation(); takeBack(s); } }, h("span", {}, g("×")));
+    const chip = h("span", { class: "seat-chip" });
+    const line = h("p", { class: "place-line", "aria-live": "polite" });
+    seat.addEventListener("click", () => onSeat(s));
+    seat.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSeat(s); } });
+    seatsRow.append(h("div", { class: "place p-" + s },
+      h("button", { class: "place-name", type: "button", "aria-label": `${R.POSITIONS[s].name}: what a card here does`, onclick: () => placeSheet(s) }, R.POSITIONS[s].name), h("div", { class: "seat-wrap" }, seat, back), chip));
+    linesBox.append(line);
+    places[s] = { seat, back, chip, line };
+  });
+
+  // the hand: one socket per dealt card, so a laid card leaves its gap and the others stay put
+  const hand = h("div", { class: "hand", role: "group", "aria-label": "Your dealt cards" });
+  const cards = {};
+  const n = run.dealt.length;
+  run.dealt.forEach((d, i) => {
+    const k = i - (n - 1) / 2;
+    const socket = h("div", { class: "socket", style: `--rot:${(k * 5).toFixed(1)}deg;--drop:${(k * k * 3.5).toFixed(1)}px` });
+    const c = FX.card(cardOpts(d.dx, d.edition, { size: "s", mended: d.mended, sealed: d.sealed }));
+    const ch = FX.chapter(DX[d.dx].cat);
+    const w = h("div", { class: "lay-card", role: "button", tabindex: "0", "data-dx": d.dx }, c);
+    socket.append(w, h("span", { class: "socket-chip", style: `color:${ch.light}` }, ch.short || DX[d.dx].cat));
+    hand.append(socket);
+    cards[d.dx] = { w, c, socket, rot: k * 5 };
+    bindLayCard(w, d.dx);
+  });
+
+  const caption = h("p", { class: "lay-caption", "aria-live": "polite" });
+  const none = h("button", { class: "btn ghost", onclick: () => commit(true) }, "Read without cards");
+  const layBtn = h("button", { class: "btn primary", onclick: () => commit(false) }, "Lay");
+  // caption above the hand: when it grows, the dock grows upwards and the cards under her thumb stay put
+  const dock = h("div", { class: "dock lay-dock" }, caption, hand, h("div", { class: "dock-row lay-actions" }, none, layBtn));
+  const sec = h("section", { class: "screen lay" }, head, cloth, dock);
+  app.append(sec);
+
+  function commit(empty) {
+    meta.tips = meta.tips || {}; meta.tips.spread = 1; store.set("meta", meta);
+    sfx(empty ? "tap" : "deal");
+    const a = empty ? { t: "lay" } : { t: "lay", ...layChoice() };
+    lay = null;
+    dispatch(a);
+  }
+  function takeBack(s) { if (!lay.at[s]) return; lay.at[s] = null; sfx("tap"); update(true); }
+  function setAt(s, dx) {
+    const from = laidAt(dx);
+    const prev = lay.at[s];
+    const rev = from ? lay.at[from].rev : false;
+    if (from) lay.at[from] = prev && prev.dx !== dx ? prev : null;   // moving between places swaps them
+    lay.at[s] = { dx, rev };
+    lay.held = null;
+    sfx("knock");
+  }
+  function onSeat(s) {
+    if (lay.held != null) { setAt(s, lay.held); update(true); return; }
+    if (lay.at[s]) { turnOver(s); return; }
+    caption.classList.remove("nudge"); void caption.offsetWidth; caption.classList.add("nudge");
+  }
+  function turnOver(s) { lay.at[s].rev = !lay.at[s].rev; sfx("flip"); update(false); }
+  function tap(dx) {
+    const s = laidAt(dx);
+    if (lay.held != null) {
+      if (lay.held === dx) lay.held = null;
+      else if (s) { setAt(s, lay.held); }
+      else { lay.held = dx; sfx("lift"); }
+      update(true); return;
+    }
+    if (s) { turnOver(s); return; }
+    lay.held = dx; sfx("lift"); update(false);
+  }
+
+  /* Drag: a ghost follows the finger; the card itself waits, hidden, where it was. */
+  function bindLayCard(w, dx) {
+    let st = null;
+    // The gesture is followed on window, so it survives the card being hidden under its ghost.
+    w.addEventListener("pointerdown", e => {
+      if (e.button > 0 || st) return;
+      st = { x: e.clientX, y: e.clientY, id: e.pointerId, drag: false, ghost: null };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", end);
+      addEventListener("pointercancel", end);
+    });
+    w.addEventListener("dragstart", e => e.preventDefault());
+    const move = e => {
+      if (!st || e.pointerId !== st.id) return;
+      const dx0 = e.clientX - st.x, dy0 = e.clientY - st.y;
+      if (!st.drag && Math.hypot(dx0, dy0) > 9) {
+        st.drag = true;
+        const r = w.getBoundingClientRect();
+        st.ghost = w.cloneNode(true);
+        st.ghost.className = "lay-card lay-ghost";
+        Object.assign(st.ghost.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+        st.ghost.querySelector(".tcard")?.style.setProperty("--w", r.width + "px");
+        document.body.append(st.ghost);
+        w.style.visibility = "hidden";
+        lay.held = null; sfx("lift"); refresh();
+      }
+      if (st.drag) {
+        st.ghost.style.transform = `translate(${dx0}px,${dy0}px) rotate(${Math.max(-8, Math.min(8, dx0 / 25)).toFixed(1)}deg) scale(1.06)`;
+        const over = seatAt(e.clientX, e.clientY);
+        R.SLOTS.forEach(s => places[s].seat.classList.toggle("over", s === over));
+      }
+    };
+    const end = e => {
+      if (!st || e.pointerId !== st.id) return;
+      const was = st; st = null;
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", end);
+      removeEventListener("pointercancel", end);
+      if (!was.drag) { if (e.type === "pointerup" && w.isConnected) tap(dx); return; }
+      const over = e.type === "pointerup" ? seatAt(e.clientX, e.clientY) : null;
+      const from = was.ghost.getBoundingClientRect();
+      was.ghost.remove();
+      w.style.visibility = "";
+      R.SLOTS.forEach(s => places[s].seat.classList.remove("over"));
+      if (over) setAt(over, dx);
+      else { const s = laidAt(dx); if (s) { lay.at[s] = null; sfx("tap"); } else sfx("knock"); }
+      update(true, { [dx]: from });
+    };
+    w.addEventListener("click", e => e.stopPropagation());
+    w.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tap(dx); } });
+  }
+  function seatAt(x, y) {
+    return R.SLOTS.find(s => { const r = places[s].seat.getBoundingClientRect(); return x >= r.left - 14 && x <= r.right + 14 && y >= r.top - 14 && y <= r.bottom + 14; }) || null;
+  }
+
+  /* Move each card to where the state says it is, with a FLIP so it travels there with weight. */
+  function update(animate, firstRects = {}) {
+    const first = {};
+    if (animate && moving()) for (const d of run.dealt) first[d.dx] = firstRects[d.dx] || cards[d.dx].w.getBoundingClientRect();
+    const rotOf = {};
+    for (const d of run.dealt) {
+      const { w, socket } = cards[d.dx];
+      const s = laidAt(d.dx);
+      rotOf[d.dx] = s ? 0 : cards[d.dx].rot;
+      const target = s ? places[s].seat : socket;
+      if (w.parentNode !== target) target.prepend(w);
+    }
+    refresh();
+    if (!(animate && moving())) return;
+    for (const d of run.dealt) {
+      const { w } = cards[d.dx];
+      const a = first[d.dx], b = w.getBoundingClientRect();
+      if (!a || !b.width) continue;
+      const tx = (a.left + a.width / 2) - (b.left + b.width / 2), ty = (a.top + a.height / 2) - (b.top + b.height / 2);
+      if (Math.abs(tx) < 1 && Math.abs(ty) < 1) continue;
+      const sc = a.width / b.width;
+      w.animate([{ transform: `translate(${tx}px,${ty}px) scale(${sc.toFixed(3)})` }, { transform: "none" }], { duration: 460, easing: "cubic-bezier(.2,.9,.25,1.08)" });
+      const sh = w.querySelector(".tc-shadow");
+      if (sh) sh.animate([{ opacity: 0.6, transform: "translateY(14%) scale(1.1)" }, { opacity: 0, transform: "none" }], { duration: 460, easing: "ease-out" });
+    }
+  }
+  /* Classes, lines and buttons from the current choice. */
+  function refresh() {
+    const pv = R.layPreview(run, layChoice(), env());
+    const slots = (pv && pv.slots) || {};
+    for (const d of run.dealt) {
+      const { w, c } = cards[d.dx];
+      const s = laidAt(d.dx);
+      const rev = !!(s && lay.at[s].rev);
+      c.setMarks({ reversed: rev });
+      w.classList.toggle("held", lay.held === d.dx);
+      w.classList.toggle("laid", !!s);
+      w.setAttribute("aria-pressed", lay.held === d.dx ? "true" : "false");
+      w.setAttribute("aria-label", `${DX[d.dx].name}, ${DX[d.dx].cat}` + (d.edition !== "plain" ? `, ${d.edition}` : "") + (s ? `, laid in the ${R.POSITIONS[s].name}${rev ? ", reversed" : ""}. Tap to turn it.` : lay.held === d.dx ? ", picked up. Tap a place." : ""));
+    }
+    R.SLOTS.forEach(s => {
+      const P = places[s], sl = slots[s];
+      P.seat.classList.toggle("filled", !!lay.at[s]);
+      P.seat.classList.toggle("target", lay.held != null);
+      P.back.hidden = !lay.at[s];
+      P.chip.textContent = lay.at[s] ? (FX.chapter(DX[lay.at[s].dx].cat).short || DX[lay.at[s].dx].cat) : "";
+      P.chip.style.color = lay.at[s] ? FX.chapter(DX[lay.at[s].dx].cat).light : "";
+      // a line only under a place with a card on it; an empty place answers a tap on its name
+      P.line.className = "place-line" + (sl && sl.rev ? " rev" : "");
+      P.line.hidden = !sl;
+      P.line.replaceChildren(...(sl ? [h("b", { class: "pl-name" }, R.POSITIONS[s].name + " "), sl.rule, !sl.rev ? h("span", { class: "pl-why" }, " " + sl.why) : null].filter(Boolean) : []));
+    });
+    const count = R.SLOTS.filter(s => lay.at[s]).length;
+    linesBox.hidden = !count;
+    layBtn.disabled = !count;
+    layBtn.textContent = count ? `Lay ${count}` : "Lay";
+    // the caption: the card in hand, or what to do next
+    // the card in hand by name; how to lay is said only the first time
+    if (lay.held != null) {
+      const d = run.dealt.find(x => x.dx === lay.held);
+      caption.replaceChildren(h("span", {}, h("b", {}, DX[d.dx].name), h("span", { class: "muted" }, ` · ${DX[d.dx].cat}`)));
+    } else caption.replaceChildren(firstTime ? h("span", {}, count ? "Tap a laid card to turn it reversed." : "Tap a card, then a place. Or drag it.") : "");
+  }
+
+  update(false);
+  if (!lay.dealt) { lay.dealt = true; FX.deal([...hand.querySelectorAll(".lay-card")], { stagger: 90, from: "below" }); }
+  ctx.ref = "spread"; ctx.state = { dealt: run.dealt.map(d => DX[d.dx].name), laid: layChoice() };
+}
+
+/* A place's rule, on demand: upright and reversed, in run.js's words. */
+function placeSheet(s) {
+  const P = R.POSITIONS[s];
+  sheet(h("div", { class: "sheet-body" }, h("h3", {}, P.name), h("p", { class: "effect" }, P.rule), h("p", { class: "muted" }, P.reversed(1)), h("p", { class: "muted small" }, R.SPREAD_TEXT.touch)));
+}
+
 /* ---------------- reward: choose a talisman ---------------- */
 function renderReward(app) {
   FX.setMood("map");
-  const src = { start: "Before you begin, take one thing from the bag.", duel: "Four of five. Take one for the road.", event: "For your time, take one." }[run.reward.source] || "Choose one.";
   const list = h("div", { class: "talisman-choice" }, run.reward.options.map(id => {
     const T = R.TALISMANS[id];
     return h("button", { class: "tal plate", onclick: () => { sfx("reveal"); dispatch({ t: "choose", id }); } },
-      h("span", { class: "medal big" }, ART.extras["relic_" + id] ? h("img", { src: ART.extras["relic_" + id], alt: "" }) : g(TAL_GLYPH[id])),
-      h("span", { class: "tal-text" }, h("b", {}, T.name), h("span", { class: "effect" }, T.desc), h("i", { class: "flavour" }, T.flavour),
+      h("span", { class: "medal big" }, medalFace(id, TAL_GLYPH[id])),
+      h("span", { class: "tal-text" }, h("b", {}, T.name), h("span", { class: "effect" }, T.desc),
         (T.pairs || []).filter(p => run.talismans.includes(p)).length ? h("span", { class: "pairs" }, "Works with your " + T.pairs.filter(p => run.talismans.includes(p)).map(p => R.TALISMANS[p].name).join(" and ") + ".") : null));
   }));
-  app.append(h("section", { class: "screen reward" }, h("h2", { class: "screen-title" }, "Talismans"), h("p", { class: "lede" }, src), list,
-    h("div", { class: "dock" }, h("button", { class: "btn ghost", onclick: () => dispatch({ t: "skip" }) }, "Take nothing"))));
+  app.append(h("section", { class: "screen reward" }, h("h2", { class: "screen-title" }, "Take one"), list,
+    h("div", { class: "dock" }, h("button", { class: "btn ghost", onclick: () => dispatch({ t: "skip" }) }, "Skip"))));
   FX.deal(list.children, { stagger: 90 });
   ctx.ref = "reward"; ctx.state = { options: run.reward.options };
 }
@@ -427,24 +861,42 @@ function renderMap(app) {
     line.setAttribute("class", walked ? "walked" : open ? "open" : "");
     svg.append(line);
   }));
+  // Future has spoken: the whole next row is open. Faint threads show the steps off the usual path.
+  const cur = run.at ? R.nodeOf(run, run.at) : null;
+  if (cur && run.spread && run.spread.wide) reach.filter(id => !cur.next.includes(id)).forEach(id => {
+    const a = pos(cur), b = pos(R.nodeOf(run, id));
+    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+    line.setAttribute("x1", a.x); line.setAttribute("y1", a.y); line.setAttribute("x2", b.x); line.setAttribute("y2", b.y);
+    line.setAttribute("vector-effect", "non-scaling-stroke");
+    line.setAttribute("class", "open wide");
+    svg.append(line);
+  });
   board.append(svg);
+  const touches = {};
+  const touchOf = kind => touches[kind] || (touches[kind] = R.encounterTouches(run, kind));
   let focus = null;
   run.map.nodes.forEach(n => {
     const p = pos(n);
     const isVisited = visited.has(n.id), canGo = reach.includes(n.id), here = n.id === run.at;
     const label = R.KIND_LABEL[n.kind];
+    const et = run.spread && !isVisited ? touchOf(n.kind) : null;
+    const rev = !!(et && et.reversed);
     const caseDx = isVisited && (n.kind === "case" || n.kind === "final") ? visitedCase(n.id) : null;
     const c = FX.card(caseDx != null ? cardOpts(caseDx, "plain", { size: "xs" })
-      : { name: label, size: "xs", faceDown: !isVisited, art: ART.extras["node_" + n.kind] || (n.kind === "final" ? ART.extras.boss : null) || null });
+      : { name: label, size: "xs", faceDown: !isVisited, artKey: artUrl("extra:node_" + n.kind) ? "extra:node_" + n.kind : n.kind === "final" ? "extra:boss" : null });
     const medal = c.querySelector(".tc-medal span"); if (medal) { medal.textContent = g(KIND_GLYPH[n.kind]); medal.style.fontFamily = "var(--font-glyph)"; medal.style.fontSize = "1.9em"; }
-    const node = h("button", { class: `node k-${n.kind}` + (canGo ? " reach" : "") + (isVisited ? " seen" : "") + (here ? " here" : "") + (!canGo && !isVisited ? " far" : ""),
-      style: `left:${p.x}%;top:${p.y}px`, disabled: !canGo, "aria-label": `${label}${canGo ? ", open" : isVisited ? ", visited" : ""}` },
-      c, h("span", { class: "node-label" }, label));
+    const pips = canGo && et && et.positions.length ? h("span", { class: "node-pips", "aria-hidden": "true" },
+      et.positions.map(x => h("i", { class: "pip-" + x.position }, ROMAN[R.SLOTS.indexOf(x.position) + 1]))) : null;
+    const node = h("button", { class: `node k-${n.kind}` + (canGo ? " reach" : "") + (isVisited ? " seen" : "") + (here ? " here" : "") + (!canGo && !isVisited ? " far" : "") + (rev ? " rev" : ""),
+      style: `left:${p.x}%;top:${p.y}px`, disabled: !canGo,
+      "aria-label": `${label}${rev ? ", read reversed" : ""}${canGo ? ", open" : isVisited ? ", visited" : ""}${pips ? ". " + et.positions.map(x => `${R.POSITIONS[x.position].name} wakes on ${x.how}`).join("; ") : ""}` },
+      pips, c, h("span", { class: "node-label" }, h("i", { class: "nl-glyph", "aria-hidden": "true" }, g(KIND_GLYPH[n.kind])), label));
     if (canGo) {
       node.onclick = async () => {
         board.querySelectorAll(".node").forEach(b => b.disabled = true);
         sfx("step");
-        if (!isVisited) await c.flip();
+        // The chosen card comes up off the table and turns to show what it is.
+        if (!isVisited) await FX.pick(c);
         dispatch({ t: "step", node: n.id });
       };
       if (!focus) focus = node;
@@ -453,7 +905,15 @@ function renderMap(app) {
     board.append(node);
   });
   const tip = run.first && !run.at ? h("p", { class: "lede center" }, "The spread is laid. Every card shows what it is; the glowing ones are open to you. Begin at the bottom.") : null;
-  app.append(h("section", { class: "screen map" }, tip, board));
+  // A reversed encounter is a cost: say it before she steps in, and only when one is open to her.
+  // (Which positions a node could wake is shown by its pips; the wording is in their aria-labels.)
+  let dock = null;
+  if (run.spread) {
+    const kinds = [...new Set(reach.map(id => R.nodeOf(run, id).kind))].filter(k => touchOf(k).reversed);
+    if (kinds.length) dock = h("div", { class: "dock map-dock" }, h("ul", { class: "touches" }, kinds.map(k =>
+      h("li", { class: "rev" }, h("span", { class: "tk" }, g(KIND_GLYPH[k]), " ", R.KIND_LABEL[k]), h("span", { class: "tt" }, touchOf(k).text)))));
+  }
+  app.append(h("section", { class: "screen map" }, tip, board, dock));
   requestAnimationFrame(() => focus?.scrollIntoView({ block: "center", behavior: "instant" }));
   ctx.ref = "map"; ctx.state = { at: run.at, reachable: reach };
 }
@@ -488,16 +948,34 @@ function tipFor(r, kind) {
   if (!meta.tips[kind]) { meta.tips[kind] = r.enc.node; store.set("meta", meta); }
   return h("p", { class: "tip" }, TIPS[kind]);
 }
+/* Why the last thing happened, at the moment it happened: the latest note only (a card speaking wins),
+   in a reserved slot so its arrival moves nothing, and it fades. */
 function ruleNotes(r) {
-  const notes = (r.log && r.log.notes) || [];
-  return h("div", { class: "rule-notes", "aria-live": "polite" }, notes.map(t => h("p", { class: "rule-note" }, t)));
+  let notes = (r.log && r.log.notes) || [];
+  // the reversed line already stands under the heading for the whole encounter
+  if (r.enc && r.enc.reversed) notes = notes.filter(t => t !== R.SPREAD_TEXT.enterReversed[r.enc.kind]);
+  const said = r === run && speak ? speak.lines : null;
+  const t = (said && notes.find(x => said.has(x))) || notes[notes.length - 1];
+  const box = h("div", { class: "rule-notes", "aria-live": "polite" });
+  if (t) box.append(said && said.has(t) ? h("p", { class: "rule-note speak fade" }, h("i", { class: "speak-card", "aria-hidden": "true" }), said.get(t)) : h("p", { class: "rule-note fade" }, t));
+  return box;
 }
-function encHead(title, sub) {
-  return h("header", { class: "enc-head" }, h("h2", { class: "screen-title" }, title), sub ? h("p", { class: "enc-sub" }, sub) : null);
+function encHead(title, sub, r) {
+  return h("header", { class: "enc-head" }, h("h2", { class: "screen-title" }, title), sub ? h("p", { class: "enc-sub" }, sub) : null, r ? revLine(r) : null);
+}
+/* A reversed encounter says so from the first moment to the last, in the same place, above the puzzle. */
+function revLine(r) {
+  const enc = r.enc;
+  if (!enc || !enc.reversed || r.study) return null;
+  const s = R.SLOTS.find(x => R.POSITIONS[x].kind === enc.kind);
+  const sl = r.spread && r.spread[s];
+  const c = sl ? FX.card(cardOpts(sl.dx, sl.edition, { size: "xs", reversed: true, quiet: true })) : null;
+  return h("p", { class: "rev-line" }, c ? h("span", { class: "rev-card" }, c) : null,
+    h("span", { "aria-label": (sl ? `${DX[sl.dx].name}, reversed in the ${R.POSITIONS[s].name}. ` : "") + R.SPREAD_TEXT.enterReversed[enc.kind] }, R.SPREAD_TEXT.enterReversed[enc.kind]));
 }
 function continueButton(r, send, label) {
   if (r.study) return studyNextButton();
-  const end = r.outcome === "defeat" ? "See how the reading ended" : r.enc.kind === "case" && r.enc.final && r.enc.won ? "Close the reading" : label || "Back to the spread";
+  const end = r.enc.kind === "case" && r.enc.final && r.enc.won && !r.outcome ? "Close the reading" : r.outcome ? "Continue" : label || "Continue";
   return h("button", { class: "btn primary", onclick: () => { sfx("tap"); send({ t: "done" }); } }, end);
 }
 
@@ -505,8 +983,10 @@ function continueButton(r, send, label) {
 function renderCase(app, r, send) {
   const enc = r.enc, c = C.days[enc.day].case, ans = DX[c.dx];
   const title = enc.final ? "Grand Rounds" : "Consultation";
-  const sub = enc.final ? "The examiner is unforgiving: no free guess, no glancing miss." : r.study ? "Study: no stakes." : null;
-  const sec = h("section", { class: "screen enc case" + (enc.final ? " final" : "") }, encHead(title, sub), tipFor(r, "case"));
+  const sub = enc.final ? "The examiner is unforgiving: no free guess, no glancing miss." : r.study ? "No stakes." : null;
+  const sec = h("section", { class: "screen enc case" + (enc.final ? " final" : "") }, encHead(title, sub, r),
+    enc.final && artUrl("extra:boss") ? h("div", { class: "art-box boss-art" }, FX.artImg("extra:boss", "", { retina: true, eager: true })) : null,
+    tipFor(r, "case"));
   if (enc.chapter && !enc.done) { const ch = FX.chapter(ans.cat); sec.append(h("p", { class: "chapter-hint" }, h("span", { class: "chip", style: `--chip:${ch.color}` }, `${ch.numeral} · ${ans.cat}`), " Second Opinion")); }
 
   const shown = enc.done ? enc.max : enc.shown;
@@ -536,10 +1016,20 @@ function renderCase(app, r, send) {
 
   const dock = h("div", { class: "dock" }, ruleNotes(r));
   if (!enc.done) {
-    if (!r.study) { const p = R.previewCase(r); dock.append(h("p", { class: "at-risk" + (p.other.cost ? " risky" : "") }, caseCostSentence(p))); }
-    if (enc.narrowed) dock.append(h("div", { class: "narrowed" }, enc.narrowed.filter(id => !enc.tries.includes(id)).map(id =>
-      h("button", { class: "btn", onclick: () => { sfx("tap"); send({ t: "guess", dx: id }); } }, DX[id].name))));
-    else dock.append(guessBox(enc.tries, id => { sfx("tap"); send({ t: "guess", dx: id }); setTimeout(() => $("#guess")?.focus(), 0); }, !r.study && R.previewCase(r).other.cost > 0));
+    let hl = undefined, box = null;
+    const chip = r.study ? null : costChip();
+    // The chip follows the highlighted option, so a Past card's cover is shown before she commits.
+    const showCost = d => {
+      if (r.study || d === hl) return;
+      hl = d;
+      const p = R.previewCase(r, d ? d.cat : null);
+      box?.classList.toggle("risky", p.other.cost > 0);
+      if (chip) fillCostChip(chip, d);
+    };
+    box = guessBox(enc.tries, id => { sfx("tap"); send({ t: "guess", dx: id }); setTimeout(() => $("#guess")?.focus(), 0); }, !r.study && R.previewCase(r).other.cost > 0,
+      r.study ? {} : { onHighlight: showCost, tag: pastTag });
+    dock.append(h("div", { class: "guess-row" }, box, chip));
+    showCost(null);
   } else dock.append(continueButton(r, send));
   sec.append(dock);
   app.append(sec);
@@ -553,15 +1043,21 @@ function caseShare(c, enc) {
   const sq = enc.tries.map(t => t === c.dx ? "🟩" : DX[t].cat === DX[c.dx].cat ? "🟨" : "⬜").join("");
   return `inadle case #${C.days.findIndex(d => d.case === c) + 1} · ${enc.won ? enc.tries.length : "X"}/6\n${sq}`;
 }
-function guessBox(used, onPick, risky) {
+function guessBox(used, onPick, risky, o = {}) {
   const wrap = h("div", { class: "guess" + (risky ? " risky" : "") });
   const input = h("input", { id: "guess", placeholder: "Your diagnosis…", autocomplete: "off", autocapitalize: "off", spellcheck: "false", enterkeyhint: "go", "aria-label": "Guess a diagnosis" });
   const menu = h("ul", { role: "listbox" });
   let opts = [], on = 0;
   const all = C.dx.filter(d => !used.includes(d.id)).sort((a, b) => a.name.localeCompare(b.name));
   const draw = () => {
-    menu.replaceChildren(...opts.map((d, i) => h("li", { role: "option", class: i === on ? "on" : "", onmousedown: e => { e.preventDefault(); onPick(d.id); } }, d.name, h("small", {}, d.cat))));
+    menu.replaceChildren(...opts.map((d, i) => {
+      const tag = o.tag ? o.tag(d) : null;
+      return h("li", { role: "option", class: (i === on ? "on" : "") + (tag ? " past" : ""), "aria-selected": i === on ? "true" : "false",
+        onpointerenter: e => { if (e.pointerType === "mouse" && on !== i) { on = i; draw(); } },
+        onmousedown: e => { e.preventDefault(); onPick(d.id); } }, d.name, h("small", {}, d.cat, tag ? h("span", { class: "opt-past" }, " · " + tag) : null));
+    }));
     menu.hidden = !opts.length;
+    if (o.onHighlight) o.onHighlight(opts[on] || null);
   };
   input.addEventListener("input", () => {
     const words = input.value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -591,8 +1087,8 @@ function guessBox(used, onPick, risky) {
 /* Sorting */
 function renderGroups(app, r, send) {
   const enc = r.enc, grp = C.days[enc.day].groups;
-  const order = R.groupsOrder(C, enc.day);
-  const sec = h("section", { class: "screen enc groups" }, encHead("Sorting", r.study ? "Study: no stakes." : null), tipFor(r, "groups"));
+  const order = r.study ? R.groupsOrder(C, enc.day) : R.boardOrder(C, enc);
+  const sec = h("section", { class: "screen enc groups" }, encHead("Sorting", r.study ? "No stakes." : null, r), tipFor(r, "groups"));
   const solved = h("div", { class: "solved" });
   const showGroups = enc.done ? [...enc.found, ...[0, 1, 2, 3].filter(i => !enc.found.includes(i))] : enc.found;
   showGroups.forEach(gi => {
@@ -603,15 +1099,11 @@ function renderGroups(app, r, send) {
   sec.append(solved);
   const dock = h("div", { class: "dock" }, ruleNotes(r));
   if (!enc.done) {
-    let lookMode = false;
     const grid = h("div", { class: "grid" });
     order.filter(o => !enc.found.includes(o.gi)).forEach(o => {
-      const looked = enc.looked && enc.looked.tile === o.t;
-      const b = h("button", { class: "tile plate" + (enc.sel.includes(o.t) ? " sel" : "") + (looked ? " looked" : "") }, h("span", {}, o.t),
-        looked ? h("small", { class: "lookup" }, DX[grp[o.gi].dx].name) : null);
+      const b = h("button", { class: "tile plate" + (enc.sel.includes(o.t) ? " sel" : "") }, h("span", {}, o.t));
       b.onclick = () => {
         sfx("tap");
-        if (lookMode) { send({ t: "lookup", tile: o.t }); return; }
         send({ t: "tile", tile: o.t });
       };
       grid.append(b);
@@ -619,10 +1111,7 @@ function renderGroups(app, r, send) {
     sec.append(grid);
     const allowed = enc.allowed;
     const pips = h("span", { class: "pips", role: "img", "aria-label": `${allowed - enc.miss} mistakes left of ${allowed}` }, ...Array.from({ length: allowed }, (_, i) => h("i", { class: i < allowed - enc.miss ? "" : "gone" })));
-    if (!r.study) dock.append(h("p", { class: "at-risk" + (R.previewMistake(r).cost ? " risky" : "") }, mistakeSentence(R.previewMistake(r), "groups")));
-    const manual = !r.study && r.talismans.includes("pocket_manual") && !enc.looked
-      ? h("button", { class: "btn ghost small", onclick: e => { lookMode = !lookMode; grid.classList.toggle("looking", lookMode); e.target.textContent = lookMode ? "Tap a tile to look it up" : "Pocket Manual"; } }, "Pocket Manual") : null;
-    dock.append(h("div", { class: "dock-row" }, h("span", { class: "muted small pips-label" }, "Mistakes left"), pips, h("span", { class: "spacer" }), manual,
+    dock.append(h("div", { class: "dock-row" }, pips, r.study ? null : costChip(), h("span", { class: "spacer" }),
       h("button", { class: "btn", disabled: !enc.sel.length, onclick: () => send({ t: "clear" }) }, "Clear"),
       h("button", { class: "btn primary", disabled: enc.sel.length !== 4, onclick: () => send({ t: "submit" }) }, "Submit")));
   } else {
@@ -631,7 +1120,7 @@ function renderGroups(app, r, send) {
     const res = h("div", { class: "result plate" + (won ? " win" : "") }, h("h2", {}, won ? "Sorted" : "The board is closed"),
       h("p", { class: "sub" }, won ? `${enc.miss} mistake${enc.miss === 1 ? "" : "s"}` : `${enc.found.length} of 4 found`));
     if (won && !r.study) {
-      const row = h("div", { class: "card-row" }, grp.map(x => FX.card(cardOpts(x.dx, meta.deck[x.dx] || "plain", { size: "xs" }))));
+      const row = h("div", { class: "card-row" }, grp.map(x => FX.card(cardOpts(x.dx, meta.deck[x.dx] || "plain", { size: "xs", quiet: true }))));
       res.append(row); setTimeout(() => FX.deal(row.children, { stagger: 80 }), 50);
     }
     if (r.study) res.append(h("button", { class: "btn ghost small", onclick: e => share(e.target, `inadle groups #${enc.day + 1}\n` + enc.log.map(x => x.map(i => em[i]).join("")).join("\n")) }, "Copy result"));
@@ -648,7 +1137,7 @@ function renderGroups(app, r, send) {
 /* Differential */
 function renderDuel(app, r, send) {
   const enc = r.enc, rounds = C.days[enc.day].duel;
-  const sec = h("section", { class: "screen enc duel" }, encHead("Differential", r.study ? "Study: no stakes." : null), tipFor(r, "duel"));
+  const sec = h("section", { class: "screen enc duel" }, encHead("Differential", r.study ? "No stakes." : null, r), tipFor(r, "duel"));
   sec.append(h("div", { class: "progress", role: "img", "aria-label": `Round ${Math.min(enc.pos + 1, rounds.length)} of ${rounds.length}` },
     enc.order.map((ri, k) => h("i", { class: enc.picks[ri] != null ? (enc.picks[ri] === rounds[ri].answer ? "ok" : "no") : k === enc.pos ? "cur" : "" }))));
   const dock = h("div", { class: "dock" }, ruleNotes(r));
@@ -657,13 +1146,20 @@ function renderDuel(app, r, send) {
     sec.append(h("div", { class: "result plate" + (score >= 4 ? " win" : "") }, h("h2", {}, `${score} of ${rounds.length}`),
       ...rounds.map((rd, i) => h("p", { class: "duel-line" }, h("b", {}, (enc.picks[i] === rd.answer ? "✓ " : "✗ ") + DX[rd.answer].name), " over ", DX[rd.other].name, ". ", h("span", { class: "muted" }, rd.disc))),
       r.study ? h("button", { class: "btn ghost small", onclick: e => share(e.target, `inadle duel #${enc.day + 1} · ${score}/${rounds.length}\n` + rounds.map((x, i) => enc.picks[i] === x.answer ? "🟩" : "🟥").join("")) }, "Copy result") : null));
+    // a right pick names the diagnosis, so its card is kept: show them together, held at their edition
+    const named = r.study ? [] : rounds.filter((x, i) => enc.picks[i] === x.answer).map(x => x.answer);
+    if (named.length) {
+      const row = h("div", { class: "card-row" }, named.map(dx => FX.card(cardOpts(dx, meta.deck[dx] || "plain", { size: "xs", quiet: true }))));
+      sec.append(row);
+      setTimeout(() => FX.deal(row.children, { stagger: 80 }), 50);
+    }
     dock.append(continueButton(r, send, enc.reward ? "Choose a talisman" : null));
     ctx.items = rounds.map((x, i) => ({ label: `Round ${i + 1}: ${DX[x.answer].name} vs ${DX[x.other].name}`, text: x.vignette }));
   } else {
     const ri = enc.order[enc.pos], rd = rounds[ri];
     const answered = enc.picks[ri] != null;
     const opts = R.seededShuffle([rd.answer, rd.other], enc.day * 31 + ri);
-    sec.append(h("p", { class: "lede" }, "Which diagnosis fits better?"), h("div", { class: "vignette scroll-text" }, rd.vignette));
+    sec.append(h("div", { class: "vignette scroll-text" }, rd.vignette));
     sec.append(h("div", { class: "choices" }, opts.map(id => {
       let cls = "choice plate";
       if (answered) cls += id === rd.answer ? " right" : enc.picks[ri] === id ? " wrong" : "";
@@ -673,7 +1169,7 @@ function renderDuel(app, r, send) {
       sec.append(h("p", { class: "settle scroll-text" }, h("b", {}, enc.picks[ri] === rd.answer ? "Right. " : "Not quite. "), rd.disc));
       dock.append(h("button", { class: "btn primary", onclick: () => { sfx("tap"); send({ t: "next" }); } }, enc.pos + 1 < rounds.length ? "Next vignette" : "See the score"));
     } else {
-      if (!r.study) dock.append(h("p", { class: "at-risk" + (R.previewMistake(r).cost ? " risky" : "") }, mistakeSentence(R.previewMistake(r), "duel")));
+      const chip = r.study ? null : costChip(); if (chip) dock.append(h("div", { class: "dock-row" }, chip));
       if (!r.study && r.talismans.includes("magnifier") && !enc.aside && enc.pos < rounds.length - 1)
         dock.append(h("button", { class: "btn ghost small", onclick: () => send({ t: "aside" }) }, "Magnifier: set this round aside"));
     }
@@ -689,20 +1185,21 @@ function renderDuel(app, r, send) {
 /* Respite */
 function renderRest(app, r, send) {
   const enc = r.enc;
-  const sec = h("section", { class: "screen enc rest" }, encHead("Respite", "A quiet room before going on. Choose one."));
+  const sec = h("section", { class: "screen enc rest" }, encHead("Respite"));
   const wrongs = r.log.wrong.filter(w => !r.log.reflected.includes(w.dx));
   if (!enc.done) {
     const restBtn = h("button", { class: "option plate", onclick: () => send({ t: "rest" }) },
-      h("b", {}, "Rest"), h("span", {}, r.hp >= r.maxHp ? `Composure is already full: sit a while and gain ${R.NUM.restFullInsight} insight.` : `Restore ${Math.min(R.NUM.restHeal, r.maxHp - r.hp)} composure.`));
-    const reflect = h("div", { class: "option plate" }, h("b", {}, "Reflect"),
-      h("span", {}, wrongs.length ? `Review a card you missed this reading and gain ${R.NUM.reflectInsight} insight.` : "Nothing missed yet this reading: nothing to reflect on."),
-      wrongs.length ? h("div", { class: "reflect-list" }, wrongs.map(w => h("button", { class: "btn", onclick: () => send({ t: "reflect", dx: w.dx }) }, DX[w.dx].name))) : null);
+      h("b", {}, "Rest"), h("span", {}, r.hp >= r.maxHp ? `Composure is full: gain ${R.NUM.restFullInsight} insight instead.` : `Restore ${Math.min(R.NUM.restHeal, r.maxHp - r.hp)} composure.`));
+    // Reflect appears only when there is something to reflect on; Rest is always there, so this room always has a way out.
+    const reflect = wrongs.length ? h("div", { class: "option plate" }, h("b", {}, "Reflect"),
+      h("span", {}, `Review a card you missed for ${R.NUM.reflectInsight} insight.`),
+      h("div", { class: "reflect-list" }, wrongs.map(w => h("button", { class: "btn", onclick: () => send({ t: "reflect", dx: w.dx }) }, DX[w.dx].name)))) : null;
     sec.append(h("div", { class: "options" }, restBtn, reflect));
   } else if (enc.choice === "reflect") {
     const k = R.keyFor(C, enc.dx);
-    const c = FX.card(cardOpts(enc.dx, meta.deck[enc.dx] || "plain", { size: "m", back: { heading: DX[enc.dx].name, text: k.key } }));
+    const c = FX.card(cardOpts(enc.dx, meta.deck[enc.dx] || "plain", { size: "m", quiet: true, back: { heading: DX[enc.dx].name, text: k.key } }));
     sec.append(h("div", { class: "reflect-out" }, c, h("div", { class: "scroll-text" }, h("p", {}, h("b", {}, DX[enc.dx].name)), h("p", {}, k.key), k.why ? h("p", { class: "muted" }, k.why) : null)));
-  } else sec.append(h("p", { class: "lede center" }, "You rest. The ward is quiet for a while."));
+  }
   const dock = h("div", { class: "dock" }, ruleNotes(r));
   if (enc.done) dock.append(continueButton(r, send));
   sec.append(dock);
@@ -713,7 +1210,7 @@ function renderRest(app, r, send) {
 /* The Apothecary */
 function renderShop(app, r, send) {
   const enc = r.enc;
-  const sec = h("section", { class: "screen enc shop" }, encHead("The Apothecary", "Spend insight. Prices are as marked."));
+  const sec = h("section", { class: "screen enc shop" }, encHead("The Apothecary"));
   const list = h("div", { class: "stock" });
   enc.stock.forEach((it, i) => {
     const p = R.price(r, it.base);
@@ -724,18 +1221,18 @@ function renderShop(app, r, send) {
     else { name = "A proper night's sleep"; desc = "Gain 1 maximum composure and restore 1."; icon = "☾"; }
     let why = "";
     if (it.sold) why = "Bought";
-    else if (r.insight < p) why = `Needs ${p - r.insight} more insight`;
-    else if (it.type === "tincture" && r.tinctures.length >= R.TINCTURE_CAP) why = "Your bag is full";
-    else if (it.type === "heal" && r.hp >= r.maxHp) why = "Composure is full";
+    else if (r.insight < p) why = `${p - r.insight} short`;
+    else if (it.type === "tincture" && r.tinctures.length >= R.TINCTURE_CAP) why = "Bag full";
+    else if (it.type === "heal" && r.hp >= r.maxHp) why = "Composure full";
     list.append(h("div", { class: "ware plate" + (it.sold ? " sold" : "") },
-      h("span", { class: "medal" + (it.type === "tincture" ? " vialish" : "") }, ART.extras["relic_" + it.id] ? h("img", { src: ART.extras["relic_" + it.id], alt: "" }) : g(icon)),
-      h("span", { class: "ware-text" }, h("b", {}, name, h("small", { class: "kind" }, it.type === "talisman" ? " talisman" : it.type === "tincture" ? " tincture" : "")), h("span", {}, desc)),
+      h("span", { class: "medal" + (it.type === "tincture" ? " vialish" : "") }, it.type === "talisman" || it.type === "tincture" ? medalFace(it.id, icon) : g(icon)),
+      h("span", { class: "ware-text" }, h("b", {}, name), h("span", {}, desc)),
       h("button", { class: "btn buy", disabled: !!why, "aria-label": `Buy ${name} for ${p} insight`, onclick: () => send({ t: "buy", i }) },
         it.sold ? "Bought" : h("span", { class: "price" }, h("i", { class: "coin" }), p)),
       why && !it.sold ? h("small", { class: "why-not" }, why) : null));
   });
   sec.append(list);
-  sec.append(h("div", { class: "dock" }, ruleNotes(r), continueButton(r, send, "Leave the Apothecary")));
+  sec.append(h("div", { class: "dock" }, ruleNotes(r), continueButton(r, send, "Leave")));
   app.append(sec);
   ctx.ref = "shop"; ctx.state = { stock: enc.stock.map(s => s.id + (s.sold ? "*" : "")) };
 }
@@ -752,9 +1249,6 @@ function renderEvent(app, r, send) {
         h("b", {}, ch.label), h("span", {}, R.describeFx(ch.fx)),
         !ok ? h("small", { class: "why-not" }, ch.fx.insight < 0 && r.insight < -ch.fx.insight ? "Not enough insight." : "It would leave you with no composure.") : null);
     })));
-  } else {
-    const ch = ev.choices[enc.choice];
-    sec.append(h("p", { class: "lede center" }, ch.label + ". " + R.describeFx(ch.fx)));
   }
   const dock = h("div", { class: "dock" }, ruleNotes(r));
   if (enc.done) dock.append(continueButton(r, send, enc.reward ? "Choose a talisman" : null));
@@ -767,33 +1261,30 @@ function renderEvent(app, r, send) {
 function renderEnd(app) {
   const won = run.outcome === "victory";
   FX.setMood(won ? "victory" : "defeat");
-  const art = ART.extras[won ? "victory" : "defeat"];
+  const artKey = "extra:" + (won ? "victory" : "defeat");
   const sec = h("section", { class: "screen end" },
-    art ? h("img", { class: "end-art", src: art, alt: "" }) : null,
+    artUrl(artKey) ? h("div", { class: "art-box end-art" }, FX.artImg(artKey, "", { retina: true, eager: true })) : null,
     h("h1", { class: "h-title" }, won ? "The reading is complete" : "The reading closes"),
     h("p", { class: "h-sub" }, run.log.ended || ""),
-    h("div", { class: "end-stats plate" },
-      h("span", {}, h("b", {}, run.gathered), " insight gathered"),
-      h("span", {}, h("b", {}, run.log.cards.length), " card" + (run.log.cards.length === 1 ? "" : "s") + " kept"),
-      h("span", {}, h("b", {}, run.visited.length), " of ", R.ROWS + 1, " cards turned")));
+    h("div", { class: "end-stats", role: "group", "aria-label": `${run.gathered} insight gathered, ${run.visited.length} of ${R.ROWS + 1} cards turned` },
+      h("span", { class: "insight" }, h("i", { class: "coin" }), h("b", {}, run.gathered))));
   if (run.log.cards.length) {
     const row = h("div", { class: "card-row" }, run.log.cards.map(c => {
       const el = FX.card(cardOpts(c.dx, c.edition, { size: "s", interactive: true }));
-      el.onclick = () => openCard(c.dx);
+      el.onclick = () => openCard(c.dx, el);
       return h("div", { class: "kept" }, el, c.isNew ? h("small", { class: "new" }, "new") : null);
     }));
-    sec.append(h("h3", { class: "section-title" }, "Kept this reading"), row);
+    sec.append(row);
     setTimeout(() => FX.deal(row.children, { stagger: 90 }), 120);
   }
   const met = run.log.met.filter(dx => !run.log.cards.some(c => c.dx === dx));
   if (met.length) sec.append(h("h3", { class: "section-title" }, "Also met"), h("p", { class: "met" }, met.map(dx => DX[dx].name).join(" · ")));
-  sec.append(h("p", { class: "muted record" }, `${meta.readings} reading${meta.readings === 1 ? "" : "s"} · ${meta.wins} won · streak ${meta.streak}`));
   if (won && meta.depthUnlocked > run.depth) sec.append(h("p", { class: "tip" }, `Depth ${ROMAN[meta.depthUnlocked]} is open: ${R.DEPTHS[meta.depthUnlocked].name}. ${R.DEPTHS[meta.depthUnlocked].desc}`));
   sec.append(h("div", { class: "dock" },
-    h("button", { class: "btn primary", onclick: () => beginReading() }, "Begin another reading"),
+    h("button", { class: "btn primary", onclick: () => beginReading() }, "New reading"),
     h("div", { class: "dock-row" },
       h("button", { class: "btn ghost", onclick: () => go("deck") }, "The Deck"),
-      h("button", { class: "btn ghost", onclick: e => share(e.target, readingShare()) }, "Copy result"),
+      h("button", { class: "btn ghost", onclick: e => share(e.target, readingShare()) }, "Copy"),
       h("button", { class: "btn ghost", onclick: () => go("title") }, "Title"))));
   app.append(sec);
   ctx.ref = "end"; ctx.state = { outcome: run.outcome, gathered: run.gathered };
@@ -813,19 +1304,23 @@ function renderDeck(app) {
   const cats = [...new Set(C.dx.map(d => d.cat))].sort((a, b) => FX.chapter(a).index - FX.chapter(b).index);
   const total = Object.keys(owned).filter(k => DX[k]).length;
   const holo = Object.values(owned).filter(e => e === "holo").length, foil = Object.values(owned).filter(e => e === "foil").length;
+  const marks = Object.entries(meta.marks || {}).filter(([dx]) => owned[dx]).map(([, m]) => m);
+  const mended = marks.filter(m => m.mended).length, sealed = marks.filter(m => m.sealed).length;
   const sec = h("section", { class: "screen deck" },
     h("h1", { class: "h-title" }, "The Deck"),
-    h("p", { class: "h-sub" }, `${total} of ${C.dx.length} cards · ${foil} foil · ${holo} holo`),
-    h("p", { class: "muted small" }, "Tap a card you hold to turn it over: the reverse carries its key criteria."));
+    h("p", { class: "h-sub" }, `${total} of ${C.dx.length} cards · ${foil} foil · ${holo} holo` + (mended ? ` · ${mended} mended` : "") + (sealed ? ` · ${sealed} sealed` : "")),
+  );
   cats.forEach(cat => {
     const ch = FX.chapter(cat);
     const dxs = C.dx.filter(d => d.cat === cat).sort((a, b) => a.name.localeCompare(b.name));
     const have = dxs.filter(d => owned[d.id]).length;
     const grid = h("div", { class: "deck-grid" }, dxs.map(d => {
       const el = owned[d.id] ? FX.card(cardOpts(d.id, owned[d.id], { size: "s", interactive: true })) : FX.card({ cat, size: "s", locked: true });
-      if (owned[d.id]) { el.onclick = () => openCard(d.id); el.onkeydown = e => { if (e.key === "Enter") openCard(d.id); }; }
+      if (owned[d.id]) { el.onclick = () => openCard(d.id, el); el.onkeydown = e => { if (e.key === "Enter") openCard(d.id, el); }; }
       return el;
     }));
+    // each chapter deals itself in, in a quick riffle, the first time it scrolls into view
+    FX.dealWhenSeen(grid, { stagger: 32, sounds: 3, from: "below" });
     sec.append(h("section", { class: "suit" + (have === dxs.length ? " complete" : "") },
       h("h3", { class: "suit-head" }, h("span", { class: "numeral", style: `color:${ch.light}` }, ch.numeral), h("span", { class: "suit-name" }, cat), h("span", { class: "count" }, `${have}/${dxs.length}`)),
       grid));
@@ -833,16 +1328,21 @@ function renderDeck(app) {
   app.append(sec);
   ctx.ref = "deck"; ctx.state = { owned: total };
 }
-function openCard(dx) {
+/* The card rises out of the grid to the centre; tap turns it to its criteria; dismiss sends it home. */
+function openCard(dx, fromEl) {
   const k = R.keyFor(C, dx);
-  const c = FX.card(cardOpts(dx, meta.deck[dx] || "plain", { size: "l", back: { heading: DX[dx].name, text: k.key || "No criteria written yet." } }));
-  const wrap = h("div", { class: "card-view", role: "dialog", "aria-modal": "true", "aria-label": DX[dx].name },
-    c, h("p", { class: "muted small center" }, "Tap the card to turn it."), h("button", { class: "btn ghost", onclick: () => wrap.remove() }, "Close"));
-  c.onclick = () => c.flip();
-  wrap.onclick = e => { if (e.target === wrap) wrap.remove(); };
-  document.body.append(wrap);
-  FX.enter(wrap);
-  setTimeout(() => c.flip(), 500);
+  const ed = meta.deck[dx] || "plain", mk = marksOf(dx);
+  // What its edition and marks do in the spread, in run.js's words. The spread starts with the
+  // second Reading, so before then only the marks themselves are explained.
+  const notes = [];
+  if (meta.deck[dx] && meta.readings > 0) {
+    notes.push(R.SPREAD_TEXT[ed] || R.SPREAD_TEXT.plain);
+    if (R.fullSuit(C, meta.deck, DX[dx].cat)) notes.push(R.SPREAD_TEXT.full);
+  }
+  if (mk.mended) notes.push(R.SPREAD_TEXT.mended);
+  if (mk.sealed) notes.push(R.SPREAD_TEXT.sealed);
+  FX.lift(cardOpts(dx, ed, { back: { heading: DX[dx].name, text: k.key || "No criteria written yet." } }), fromEl,
+    { label: DX[dx].name, hint: "Tap the card to turn it to its criteria.", notes });
 }
 
 /* ---------------- Study: the catalogue, no stakes ---------------- */
@@ -868,7 +1368,7 @@ function studyEnc(mode, day) {
   const s = store.get(R.keyOf[mode](it), null) || {};
   if (mode === "case") {
     const tries = s.tries || [];
-    return { kind: "case", final: false, day, max: 6, open: 1, shown: s.done ? 6 : Math.min(6, tries.length + 1), tries, costs: [], freeLeft: 0, freeUsed: 0, glances: 0, done: !!s.done, won: !!s.won, chapter: false, narrowed: null, node: "study" };
+    return { kind: "case", final: false, day, max: 6, open: 1, shown: s.done ? 6 : Math.min(6, tries.length + 1), tries, costs: [], freeLeft: 0, freeUsed: 0, glances: 0, done: !!s.done, won: !!s.won, chapter: false, node: "study" };
   }
   if (mode === "groups") {
     const found = s.found || [], miss = s.miss || 0;
@@ -893,14 +1393,16 @@ function renderStudy(app) {
 }
 function studySend(action) {
   const before = studyRun;
+  const marksBefore = JSON.parse(JSON.stringify(meta.marks || {}));
   const r = R.act(studyRun, action, env());
   studyRun = r.run;
   saveLegacy(studyRun.enc);
   r.fx.filter(f => f.type === "played").forEach(f => record(f.kind, C.days[f.day][f.kind], f.won, f.n));
   meta = R.applyFx(meta, r.fx.filter(f => f.type === "card").map(f => ({ ...f, edition: "plain" })), null);
   store.set("meta", meta);
+  speak = null;
   render();
-  present(r.fx.filter(f => f.type !== "insight"), before);
+  present(r.fx.filter(f => f.type !== "insight"), before, null, marksBefore);
 }
 function studyNextButton() {
   const { mode } = study;
@@ -999,7 +1501,11 @@ function testHook() {
   const first = t === "first";
   if (!first) meta.readings = 2;
   [3, 17, 22, 40, 41, 60, 88, 99, 100, 101, 15].forEach((dx, i) => { if (DX[dx]) meta.deck[dx] = ["plain", "foil", "holo"][i % 3]; });
+  // marks to look at, and a bag that deals the marked cards first
+  meta.marks = { 3: { mended: true }, 22: { sealed: true }, 40: { mended: true, sealed: true } };
+  meta.bag = [3, 22, 40, 88, 17];
   if (t === "deck") { store.set("meta", meta); go("deck"); return true; }
+  if (spreadHook(t)) return true;
   run = R.newRun({ seed: 7, meta, now: Date.now() });
   run.phase = "map"; run.reward = null;
   run.talismans = first ? [] : ["lantern", "reflex_hammer", "owl_feather"];
@@ -1019,6 +1525,45 @@ function testHook() {
   }
   if (kind === "groups") { const o = R.groupsOrder(C, run.enc.day); run = R.act(run, { t: "tile", tile: o[0].t }, env()).run; run = R.act(run, { t: "tile", tile: o[1].t }, env()).run; }
   if (t === "end") { run.hp = 1; run.log.cards.push({ dx: 3, edition: "foil", isNew: true }, { dx: 22, edition: "plain", isNew: false }); run = R.act(run, { t: "abandon" }, env()).run; run.log.ended = "Composure ran out at a consultation."; }
+  save(); go("run");
+  return true;
+}
+/* Spread scenes: spread (laying, empty), spread3 (three laid, one reversed), strip (map with a spread),
+   speak (consultation, Past laid in a chapter that is not the answer's, no free guess left),
+   revmap / revcase (Past laid reversed: the next consultation is turned over), mended / sealed
+   (a case whose answer will mend / seal when named: call nameIt() from the console). */
+function spreadHook(t) {
+  if (!["spread", "spread3", "strip", "speak", "revmap", "revcase", "mended", "sealed", "presentspeak"].includes(t)) return false;
+  meta.lastSpread = { past: { dx: 40, rev: false }, present: null, future: { dx: 88, rev: true } };
+  run = R.newRun({ seed: 7, meta, now: Date.now() });
+  if (t === "spread" || t === "spread3") {
+    if (t === "spread3") {
+      const d = run.dealt;
+      lay = { seed: run.seed, at: { past: { dx: d[0].dx, rev: false }, present: { dx: d[1].dx, rev: true }, future: { dx: d[2].dx, rev: false } }, held: null, dealt: true };
+    }
+    save(); go("run"); return true;
+  }
+  const kind = t === "sealed" ? "final" : t === "strip" || t === "revmap" ? null : "case";
+  if (kind) run.map.nodes.filter(n => n.row === 0).forEach(n => { n.kind = kind; });
+  if (t === "revmap") run.map.nodes.filter(n => n.row === 0).forEach((n, i) => { n.kind = ["case", "groups", "duel"][i % 3]; });
+  const node0 = run.map.nodes.find(n => n.row === 0);
+  // which diagnosis the first consultation will ask for (content is picked by seed, not by the spread)
+  const probe = R.act(Object.assign(JSON.parse(JSON.stringify(run)), { phase: "map", reward: null }), { t: "step", node: node0.id }, env()).run;
+  const ans = probe.enc && probe.enc.kind === "case" ? C.days[probe.enc.day].case.dx : null;
+  const d = run.dealt, other = d.filter(x => !ans || DX[x.dx].cat !== DX[ans].cat);
+  const pick = (x, rev) => x ? { dx: x.dx, rev: !!rev } : null;
+  const laid = t === "revmap" || t === "revcase" ? { past: pick(d[0], true), present: pick(d[1]), future: pick(d[2]) }
+    : { past: pick(other[0]), present: pick(other[1] || d[1]), future: pick(other[2] || d[2]) };
+  run = R.act(run, { t: "lay", ...laid }, env()).run;
+  run.phase = "map"; run.reward = null;
+  run.talismans = ["lantern", "owl_feather"]; run.tinctures = ["tonic"]; run.insight = 14;
+  if (t === "mended" && ans) { meta.missed[ans] = 1; delete meta.marks[ans]; }
+  if (t === "sealed" && ans) delete meta.marks[ans];
+  if (t === "strip" || t === "revmap") { save(); go("run"); return true; }
+  run = R.act(run, { t: "step", node: node0.id }, env()).run;
+  if (t === "speak" || t === "presentspeak") { run.enc.freeLeft = 0; run.hp = run.maxHp - 1; }
+  window.nameIt = () => dispatch({ t: "guess", dx: ans });
+  window.pastGuess = () => C.dx.find(x => x.cat === DX[run.spread.past.dx].cat && x.id !== ans);
   save(); go("run");
   return true;
 }

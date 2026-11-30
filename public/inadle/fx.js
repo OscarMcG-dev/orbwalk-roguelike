@@ -1,6 +1,7 @@
-/* Inadle presentation layer: atmosphere shader, CRT finish, tarot cards,
-   reveal ceremony and small motion helpers. Plain DOM + CSS + WAAPI; raw
-   WebGL only for the two shaders ported from Arcana Pets. Exposes window.FX. */
+/* Inadle presentation layer: atmosphere shader, CRT finish, tarot cards and
+   their materials, deck styles, the reveal ceremony and small motion helpers.
+   Plain DOM + CSS + WAAPI; raw WebGL only for the background and one shared
+   foil context. Exposes window.FX. */
 (function () {
   'use strict';
   if (window.FX && window.FX.__inadle) return;
@@ -10,6 +11,7 @@
   var STORE = 'inadle:fx';
   var EASE_BACK = 'cubic-bezier(.34,1.56,.64,1)';
   var EASE_OUT = 'cubic-bezier(.22,.8,.3,1)';
+  var EASE_IN_OUT = 'cubic-bezier(.45,.05,.25,1)';
   var errors = [];
   var glStatus = { background: 'not started', foil: 'not started' };
 
@@ -18,17 +20,21 @@
     errors.push(line);
     try { console.error('[FX] ' + line); } catch (e) { /* ignore */ }
   }
+  function sfx(n) { try { if (window.SFX) window.SFX.play(n); } catch (e) { /* ignore */ } }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
   // ── settings ────────────────────────────────────────────────────────────
   var osReduce = false;
   try { osReduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { /* ignore */ }
-  var settings = { crt: true, motion: !osReduce, sound: true };
+  var settings = { crt: true, motion: !osReduce, sound: true, style: '', styleOffered: false };
   try {
     var saved = JSON.parse(localStorage.getItem(STORE) || 'null');
     if (saved && typeof saved === 'object') {
-      ['crt', 'motion', 'sound'].forEach(function (k) { if (typeof saved[k] === 'boolean') settings[k] = saved[k]; });
+      ['crt', 'motion', 'sound', 'styleOffered'].forEach(function (k) { if (typeof saved[k] === 'boolean') settings[k] = saved[k]; });
+      if (typeof saved.style === 'string') settings.style = saved.style;
     }
   } catch (e) { /* ignore */ }
+  function saveSettings() { try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* ignore */ } }
 
   function applySettings() {
     root.classList.toggle('fx-nocrt', !settings.crt);
@@ -37,21 +43,43 @@
   }
   function moving() { return settings.motion; }
 
+  // ── springs: a damped spring sampled into a CSS linear() easing ────────
+  var LINEAR_OK = false;
+  try { LINEAR_OK = !!(window.CSS && CSS.supports && CSS.supports('transition-timing-function', 'linear(0, 0.5, 1)')); } catch (e) { /* ignore */ }
+  var springs = {};
+  function spring(k, c) {
+    var key = k + '/' + c;
+    if (springs[key]) return springs[key];
+    var x = 0, v = 0, dt = 1 / 240, t = 0, pts = [0], calm = 0;
+    while (t < 2.4) {
+      var a = -k * (x - 1) - c * v;
+      v += a * dt; x += v * dt; t += dt;
+      pts.push(x);
+      if (Math.abs(x - 1) < 0.002 && Math.abs(v) < 0.02) { if (++calm > 12) break; } else calm = 0;
+    }
+    var n = 48, out = [];
+    for (var i = 0; i <= n; i++) out.push(+pts[Math.round(i / n * (pts.length - 1))].toFixed(4));
+    out[0] = 0; out[n] = 1;
+    springs[key] = { easing: LINEAR_OK ? 'linear(' + out.join(', ') + ')' : EASE_BACK, duration: Math.round(t * 1000) };
+    return springs[key];
+  }
+  // named feels: deal lands with a little overshoot; flip turns past and settles;
+  // lift is heavier and barely overshoots.
+  var SPRING = { deal: spring(170, 17), flip: spring(210, 19), lift: spring(230, 24), home: spring(260, 26) };
+  root.style.setProperty('--spring-lift', SPRING.lift.easing);
+  root.style.setProperty('--spring-lift-d', SPRING.lift.duration + 'ms');
+
   // ── shared textures (paper tooth, film grain) ───────────────────────────
   var texturesReady = false;
-  function noiseURL(size, alphaLo, alphaHi, tint) {
+  function noiseURL(size) {
     var c = doc.createElement('canvas');
     c.width = c.height = size;
     var x = c.getContext('2d');
     var img = x.createImageData(size, size);
     for (var i = 0; i < size * size; i++) {
-      var v = Math.random();
-      var o = i * 4;
-      var g = tint ? tint[0] + v * tint[1] : v * 255;
-      img.data[o] = tint ? g : g;
-      img.data[o + 1] = tint ? g * 0.86 : g;
-      img.data[o + 2] = tint ? g * 0.66 : g;
-      img.data[o + 3] = Math.round((alphaLo + (alphaHi - alphaLo) * Math.random()) * 255);
+      var g = Math.random() * 255, o = i * 4;
+      img.data[o] = img.data[o + 1] = img.data[o + 2] = g;
+      img.data[o + 3] = Math.round(Math.random() * 255);
     }
     x.putImageData(img, 0, 0);
     return c.toDataURL('image/png');
@@ -60,8 +88,7 @@
     if (texturesReady) return;
     texturesReady = true;
     try {
-      root.style.setProperty('--fx-grain', 'url(' + noiseURL(128, 0, 1) + ')');
-      // Paper tooth: sparse warm-brown flecks, very low alpha.
+      root.style.setProperty('--fx-grain', 'url(' + noiseURL(128) + ')');
       var c = doc.createElement('canvas');
       c.width = c.height = 120;
       var x = c.getContext('2d');
@@ -81,6 +108,18 @@
         x.stroke();
       }
       root.style.setProperty('--fx-tooth', 'url(' + c.toDataURL('image/png') + ')');
+      // Glint field for holo: sparse points of varied size, the sparkle layer.
+      var gc = doc.createElement('canvas');
+      gc.width = gc.height = 96;
+      var gx = gc.getContext('2d');
+      for (var k = 0; k < 26; k++) {
+        var r = Math.random() < 0.8 ? 0.7 : 1.3;
+        var gr = gx.createRadialGradient(0, 0, 0, 0, 0, r * 2.4);
+        gr.addColorStop(0, 'rgba(255,250,235,1)'); gr.addColorStop(0.35, 'rgba(255,240,200,.55)'); gr.addColorStop(1, 'rgba(255,240,200,0)');
+        gx.save(); gx.translate(Math.random() * 96, Math.random() * 96); gx.fillStyle = gr;
+        gx.beginPath(); gx.arc(0, 0, r * 2.4, 0, Math.PI * 2); gx.fill(); gx.restore();
+      }
+      root.style.setProperty('--fx-glints', 'url(' + gc.toDataURL('image/png') + ')');
     } catch (e) { logErr('textures', e.message); }
   }
 
@@ -125,14 +164,13 @@
     if (typeof cat === 'number') return chapterList[cat - 1] || UNKNOWN;
     var k = norm(cat);
     if (chapterByKey[k]) return chapterByKey[k];
-    // tolerate short labels and minor variants
     for (var i = 0; i < chapterList.length; i++) {
       if (norm(chapterList[i].short) === k || (k.length > 5 && norm(chapterList[i].name).indexOf(k) === 0)) return chapterList[i];
     }
     return UNKNOWN;
   }
 
-  // ── procedural emblem (woodcut pip face) ────────────────────────────────
+  // ── procedural emblem (woodcut pip face): the placeholder for every card ─
   var emblemCanvas = {};
   var emblemURL = {};
   function seeded(n) { var s = n * 9301 + 49297; return function () { s = (s * 9301 + 49297) % 233280; return s / 233280; }; }
@@ -145,11 +183,9 @@
     var x = c.getContext('2d');
     var rnd = seeded(key + 3);
     var col = ch.color;
-    // parchment ground, darker toward the edges
     var g = x.createRadialGradient(W / 2, H * 0.45, 20, W / 2, H * 0.45, H * 0.7);
     g.addColorStop(0, '#f3e6c6'); g.addColorStop(0.6, '#e6d4a8'); g.addColorStop(1, '#c9b07c');
     x.fillStyle = g; x.fillRect(0, 0, W, H);
-    // woodcut hatching in the chapter colour, denser toward the edges
     x.save();
     x.strokeStyle = col; x.lineCap = 'round';
     for (var i = -H; i < W + H; i += 7) {
@@ -166,7 +202,6 @@
       x.stroke();
     }
     x.restore();
-    // sunburst rays
     var cx = W / 2, cy = H * 0.44;
     x.save();
     x.translate(cx, cy);
@@ -183,12 +218,10 @@
       x.restore();
     }
     x.globalAlpha = 1;
-    // rings
     x.beginPath(); x.arc(0, 0, 88, 0, Math.PI * 2); x.fillStyle = '#f2e4c2'; x.fill();
     x.lineWidth = 4; x.strokeStyle = '#1a1410'; x.stroke();
     x.beginPath(); x.arc(0, 0, 80, 0, Math.PI * 2); x.lineWidth = 2; x.strokeStyle = col; x.stroke();
     x.beginPath(); x.arc(0, 0, 74, 0, Math.PI * 2); x.lineWidth = 1; x.strokeStyle = '#b38f2a'; x.stroke();
-    // tick marks round the inner ring
     for (var m = 0; m < 24; m++) {
       x.save(); x.rotate(m / 24 * Math.PI * 2);
       x.fillStyle = '#1a1410'; x.globalAlpha = 0.55;
@@ -196,14 +229,12 @@
       x.restore();
     }
     x.globalAlpha = 1;
-    // the glyph itself, inked
     x.font = '96px "Segoe UI Symbol","Noto Sans Symbols","Noto Sans Symbols 2","Apple Symbols","DejaVu Sans",serif';
     x.textAlign = 'center'; x.textBaseline = 'middle';
     x.lineJoin = 'round';
     x.lineWidth = 6; x.strokeStyle = '#1a1410'; x.strokeText(ch.glyph, 0, 4);
     x.fillStyle = col; x.fillText(ch.glyph, 0, 4);
     x.restore();
-    // small pips top and bottom, like a pip card
     function pip(px, py, s) {
       x.save(); x.translate(px, py); x.rotate(Math.PI / 4);
       x.fillStyle = col; x.fillRect(-s, -s, s * 2, s * 2);
@@ -212,7 +243,6 @@
     }
     pip(W / 2 - 54, H * 0.82, 7); pip(W / 2, H * 0.85, 9); pip(W / 2 + 54, H * 0.82, 7);
     pip(W / 2 - 70, H * 0.11, 5); pip(W / 2 + 70, H * 0.11, 5);
-    // foxing spots
     for (var f = 0; f < 16; f++) {
       x.globalAlpha = 0.05 + rnd() * 0.07;
       x.fillStyle = '#7a5520';
@@ -229,8 +259,102 @@
     }
     return emblemURL[key];
   }
+  // One stylesheet rule per chapter, so 134 cards share one copy of each
+  // emblem instead of each carrying the data URL in an inline style.
+  var emblemSheet = null, emblemRuled = {};
+  function emblemRule(ch) {
+    var key = ch.index;
+    if (emblemRuled[key]) return key;
+    emblemRuled[key] = true;
+    var url = emblemFor(ch);
+    if (!url) return key;
+    try {
+      if (!emblemSheet) { emblemSheet = doc.createElement('style'); emblemSheet.id = 'fx-emblems'; doc.head.appendChild(emblemSheet); }
+      emblemSheet.sheet.insertRule('.tc-art[data-ch="' + key + '"]{background-image:url(' + url + ')}', emblemSheet.sheet.cssRules.length);
+    } catch (e) { logErr('emblem', e.message); }
+    return key;
+  }
 
-  // ── on-screen tracking for idle motion ──────────────────────────────────
+  // ── deck styles: styles.json + one manifest, only the chosen one ───────
+  var ART = { base: 'art/', list: null, def: '', id: '', meta: null, man: null, ready: null, fixture: false, listeners: [] };
+  function isLocal() { return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname); }
+  function fixtureMode() {
+    try { return isLocal() && new URLSearchParams(location.search).get('art') === 'fixture'; } catch (e) { return false; }
+  }
+  function artPath(p) {
+    if (!p || typeof p !== 'string') return null;
+    return p.indexOf('art/') === 0 ? ART.base + p.slice(4) : p;
+  }
+  function getJSON(u) {
+    return fetch(u, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); });
+  }
+  function normMan(m) { m = m || {}; return { dx: m.dx && typeof m.dx === 'object' ? m.dx : {}, extras: m.extras && typeof m.extras === 'object' ? m.extras : {} }; }
+  function styleMeta(id) {
+    if (!ART.list) return null;
+    for (var i = 0; i < ART.list.length; i++) if (ART.list[i].id === id) return ART.list[i];
+    return null;
+  }
+  var STYLE_KNOWN = { linocut: 1, riso: 1, pastel: 1, rws: 1 };
+  function applyRootStyle() {
+    var m = ART.man && ART.meta;
+    if (m) {
+      root.dataset.deckStyle = ART.id;
+      root.dataset.ground = m.ground === 'light' ? 'light' : 'dark';
+      if (/^#[0-9a-f]{6}$/i.test(m.accent || '')) root.style.setProperty('--deck-accent', m.accent);
+    } else {
+      delete root.dataset.deckStyle; delete root.dataset.ground;
+      root.style.removeProperty('--deck-accent');
+    }
+  }
+  function useStyle(id) {
+    return getJSON(ART.base + id + '/manifest.json').then(function (m) {
+      ART.id = id; ART.meta = styleMeta(id); ART.man = normMan(m);
+      applyRootStyle();
+    });
+  }
+  function loadArt() {
+    if (ART.ready) return ART.ready;
+    ART.fixture = fixtureMode();
+    ART.base = ART.fixture ? 'art-fixture/' : 'art/';
+    ART.ready = getJSON(ART.base + 'styles.json').then(function (s) {
+      var list = (s && Array.isArray(s.styles) ? s.styles : []).filter(function (x) { return x && typeof x.id === 'string' && /^[a-z0-9_-]+$/i.test(x.id); });
+      if (!list.length) throw new Error('no styles');
+      ART.list = list;
+      ART.def = styleMeta(s.default) ? s.default : list[0].id;
+      var want = styleMeta(settings.style) ? settings.style : ART.def;
+      return useStyle(want).catch(function (e) {
+        // the saved style may not be printed yet: fall back to the default
+        if (want !== ART.def) return useStyle(ART.def);
+        throw e;
+      });
+    }).catch(function () {
+      if (ART.list) { ART.man = null; applyRootStyle(); return; }
+      // older single-manifest layout (art/manifest.json), one unnamed style
+      return getJSON(ART.base + 'manifest.json').then(function (m) { ART.man = normMan(m); ART.id = ''; ART.meta = null; applyRootStyle(); }).catch(function () { ART.man = null; });
+    }).then(function () { return artApi; });
+    return ART.ready;
+  }
+  function artUrl(key) {
+    if (!ART.man || !key) return null;
+    var i = key.indexOf(':'), kind = key.slice(0, i), id = key.slice(i + 1);
+    if (kind === 'dx') { var d = ART.man.dx[id]; return d ? artPath(typeof d === 'string' ? d : d.art) : null; }
+    if (kind === 'extra') return artPath(ART.man.extras[id]);
+    return null;
+  }
+  function artRetina(url) { return url ? url.replace(/(\.[a-z0-9]+)$/i, '@2$1') : null; }
+  function styleFor(key) { return ART.id && artUrl(key) ? ART.id : ''; }
+  var artApi = {
+    load: loadArt,
+    get available() { return !!(ART.list && ART.list.length); },
+    get fixture() { return ART.fixture; },
+    get current() { return ART.id; },
+    get styles() { return (ART.list || []).map(function (s) { return { id: s.id, name: s.name || s.id, blurb: s.blurb || '', ground: s.ground === 'light' ? 'light' : 'dark', accent: s.accent || '', sample: artPath(s.sample) }; }); },
+    url: artUrl,
+    title: function (dx) { var d = ART.man && ART.man.dx[dx]; return d && typeof d === 'object' && d.title ? String(d.title) : null; },
+    onChange: function (fn) { ART.listeners.push(fn); }
+  };
+
+  // ── on-screen tracking for idle motion and name fitting ─────────────────
   var io = null;
   if ('IntersectionObserver' in window) {
     io = new IntersectionObserver(function (entries) {
@@ -241,9 +365,6 @@
     }, { rootMargin: '40px' });
   }
 
-  // Fit the name into the banner: one line at a stepped-down size, then two
-  // lines (three on small cards) shrinking to a readable floor of 10px. Only
-  // past that floor does the clamp cut the name.
   var NAME_FLOOR = 10;
   function fitName(el) {
     var n = el.querySelector('.tc-name');
@@ -260,8 +381,7 @@
     }
     n.classList.add('wrap');
     var maxLines = el.classList.contains('s-s') ? 3 : 2;
-    var size = 1.08;
-    for (; size >= 0.5; size -= 0.04) {
+    for (var size = 1.08; size >= 0.5; size -= 0.04) {
       var px = size * em;
       if (px < NAME_FLOOR) break;
       n.style.fontSize = size.toFixed(2) + 'em';
@@ -291,8 +411,44 @@
     });
   }
 
+  // ── images that wait for themselves: procedural stays until art arrives ─
+  // Returns an <img> that is invisible until decoded, then fades in; on error
+  // it removes itself. Never a broken-image icon, never a layout shift (the
+  // caller sizes the box).
+  function softImg(url, cls, eager) {
+    var img = doc.createElement('img');
+    img.className = 'fx-soft' + (cls ? ' ' + cls : '');
+    img.alt = '';
+    img.decoding = 'async';
+    img.draggable = false;
+    if (!eager) img.loading = 'lazy';
+    img.__src = url;
+    var settle;
+    img.__ready = new Promise(function (r) { settle = r; });
+    img.onload = function () { img.classList.add('in'); settle(true); };
+    img.onerror = function () { settle(false); img.remove(); };
+    img.src = url;
+    // already decoded (a cached or preloaded file): show it now, no fade
+    if (img.complete && img.naturalWidth) { img.classList.add('in'); settle(true); }
+    return img;
+  }
+  // Art for screens (title, end, boss) and medals. data-art-key lets a style
+  // change find and cross-fade it later.
+  function artImg(key, cls, o) {
+    o = o || {};
+    var url = artUrl(key);
+    if (!url) return null;
+    var img = softImg(url, cls, o.eager);
+    img.dataset.artKey = key;
+    if (o.retina) { img.srcset = url + ' 1x, ' + artRetina(url) + ' 2x'; img.dataset.retina = '1'; }
+    // a missing @2 file should not lose the 1x art
+    if (o.retina) img.onerror = function () { if (img.srcset) { img.removeAttribute('srcset'); img.src = url; } else img.remove(); };
+    return img;
+  }
+
   // ── card ────────────────────────────────────────────────────────────────
   function mk(tag, cls, parent) { var e = doc.createElement(tag); if (cls) e.className = cls; if (parent) parent.appendChild(e); return e; }
+  var ED_RANK = { plain: 0, foil: 1, holo: 2 };
 
   function card(opts) {
     opts = opts || {};
@@ -302,16 +458,20 @@
     var el = mk('div', 'tcard s-' + size);
     el.style.setProperty('--suit', ch.color);
     el.style.setProperty('--suit-light', ch.light);
-    el.style.setProperty('--phase', (-Math.random() * 6).toFixed(2) + 's');
+    el.style.setProperty('--phase', (-Math.random() * 9).toFixed(2) + 's');
     el.dataset.cat = ch.short;
+    if (opts.quiet) el.classList.add('quiet');
 
+    mk('div', 'tc-shadow', el);
     var tilt = mk('div', 'tc-tilt', el);
-    var wob = mk('div', 'tc-wobble', tilt);
+    var lift = mk('div', 'tc-lift', tilt);
+    var wob = mk('div', 'tc-wobble', lift);
     var flip = mk('div', 'tc-flip', wob);
     var face = mk('div', 'tc-face', flip);
     var art = mk('div', 'tc-art', face);
-    art.style.setProperty('--emblem', 'url(' + emblemFor(ch.index ? ch : chapterList[3]) + ')');
-    mk('div', 'tc-sheen', face);
+    art.dataset.ch = emblemRule(ch.index ? ch : chapterList[3]);
+    var sheen = mk('div', 'tc-sheen', face);
+    mk('i', 'tc-leaf', sheen); mk('i', 'tc-band', sheen); mk('i', 'tc-prism', sheen); mk('i', 'tc-glint', sheen);
     mk('div', 'tc-frame', face);
     ['c1', 'c2', 'c3', 'c4'].forEach(function (c) { mk('i', 'tc-corner ' + c, face); });
     var plate = mk('div', 'tc-plate', face);
@@ -320,25 +480,28 @@
     var banner = mk('div', 'tc-banner', face);
     var nameEl = mk('span', 'tc-name', banner);
     var titleEl = mk('span', 'tc-title', banner);
+    var wipe = mk('div', 'tc-wipe', face);
     mk('div', 'tc-flash', face);
 
     var back = mk('div', 'tc-back', flip);
+    var backArt = mk('div', 'tc-back-art', back);
+    var backBody = mk('div', 'tc-back-body', back);
     function buildBack(b, locked) {
-      back.textContent = '';
+      backBody.textContent = '';
+      el.classList.toggle('has-reading', !!(b && (b.heading || b.text) && !locked));
       if (b && (b.heading || b.text) && !locked) {
-        var r = mk('div', 'tc-reading', back);
-        if (b.heading) { var h = mk('h4', '', r); h.textContent = b.heading; }
+        var r = mk('div', 'tc-reading', backBody);
+        if (b.heading) { var hh = mk('h4', '', r); hh.textContent = b.heading; }
         if (b.text) { var p = mk('p', '', r); p.textContent = b.text; }
       } else {
-        mk('i', 'tc-star t', back); mk('i', 'tc-star b', back);
-        var md = mk('div', 'tc-medal', back);
+        mk('i', 'tc-star t', backBody); mk('i', 'tc-star b', backBody);
+        var md = mk('div', 'tc-medal', backBody);
         var sp = mk('span', '', md); sp.textContent = locked ? '?' : '✦';
         if (!locked) { sp.style.fontFamily = 'var(--font-glyph)'; sp.style.fontSize = '2em'; }
       }
     }
 
     var name = String(opts.name || '');
-    // allow a break after a slash ("Avoidant/Restrictive") without splitting words
     nameEl.textContent = name.replace(/\//g, '/​');
     prefit(nameEl, name);
     if (opts.title) titleEl.textContent = opts.title;
@@ -359,35 +522,85 @@
     el.setEdition(opts.edition);
     Object.defineProperty(el, 'edition', { get: function () { return edition; } });
 
-    el.setArt = function (url) {
-      var old = art.querySelector('img');
-      if (old) old.remove();
-      if (!url) return el;
-      var img = doc.createElement('img');
-      img.alt = '';
-      img.decoding = 'async';
-      img.loading = 'lazy';
-      img.draggable = false;
-      img.onerror = function () { img.remove(); };
-      img.src = url;
-      art.insertBefore(img, art.firstChild);
+    // Earned marks. mended: a gold kintsugi seam across the art (leaf, not light).
+    // sealed: a small red wax seal in the top corner, clear of plate and banner.
+    // reversed: the art hangs upside down; every plate stays upright.
+    var mendEl = null, sealEl = null;
+    el.setMarks = function (m) {
+      m = m || {};
+      if ('reversed' in m) el.classList.toggle('reversed', !!m.reversed);
+      if ('mended' in m) {
+        el.classList.toggle('mended', !!m.mended);
+        if (m.mended && !mendEl) { mendEl = mendSeam(name || ch.short); face.insertBefore(mendEl, sheen.nextSibling); }
+        if (!m.mended && mendEl) { mendEl.remove(); mendEl = null; }
+      }
+      if ('sealed' in m) {
+        el.classList.toggle('sealed', !!m.sealed);
+        if (m.sealed && !sealEl) { sealEl = mk('i', 'tc-seal', face); sealEl.setAttribute('aria-hidden', 'true'); mk('b', '', sealEl).textContent = '✦'; }
+        if (!m.sealed && sealEl) { sealEl.remove(); sealEl = null; }
+      }
+      var marks = [el.classList.contains('mended') && 'mended', el.classList.contains('sealed') && 'sealed', el.classList.contains('reversed') && 'reversed'].filter(Boolean);
+      if (marks.length && !locked) el.setAttribute('aria-label', el.getAttribute('aria-label').replace(/ \[.*\]$/, '') + ' [' + marks.join(', ') + ']');
       return el;
     };
-    el.setArt(opts.art);
+    el.setMarks({ mended: !!opts.mended, sealed: !!opts.sealed, reversed: !!opts.reversed });
 
-    el.flip = function () {
-      if (el.classList.contains('locked')) return Promise.resolve(el);
-      var down = el.classList.toggle('is-down');
-      if (window.SFX) window.SFX.play('flip');
-      if (!moving()) return Promise.resolve(el);
-      return new Promise(function (res) {
-        var done = false;
-        function fin() { if (!done) { done = true; flip.removeEventListener('transitionend', fin); res(el); } }
-        flip.addEventListener('transitionend', fin);
-        setTimeout(fin, 750);
-      }).then(function () { void down; return el; });
+    // Art: an explicit URL wins; otherwise the key is resolved in the chosen
+    // style. The style class goes on only when this card has art in it, so a
+    // partial set never mixes looks within one card.
+    var artKey = opts.artKey || null;
+    var explicitArt = opts.art || null;
+    var explicitStyle = opts.style || null;
+    var settleArt;
+    el.__artReady = new Promise(function (r) { settleArt = r; });
+    function setFace(url, styleId, snap) {
+      if (styleId) el.dataset.style = styleId; else delete el.dataset.style;
+      var cur = art.querySelector('img.tc-img:not(.going)');
+      if (!url) {
+        if (cur) cur.remove();
+        el.classList.remove('art-in'); el.style.removeProperty('--art-mask');
+        settleArt(false);
+        return;
+      }
+      if (cur && cur.__src === url) return;
+      var img = softImg(url, 'tc-img' + (snap ? ' snap' : ''), opts.eager || snap);
+      art.appendChild(img);
+      img.__ready.then(function (ok) {
+        settleArt(ok);
+        if (!ok) {
+          // a missing file: the card goes back to the plain parchment deck, whole
+          if (!art.querySelector('img.tc-img')) { el.classList.remove('art-in'); if (!explicitStyle) delete el.dataset.style; }
+          return;
+        }
+        el.classList.add('art-in');
+        el.style.setProperty('--art-mask', 'url("' + url + '")');
+        if (cur) { cur.classList.add('going'); setTimeout(function () { cur.remove(); }, snap ? 0 : 500); }
+      });
+    }
+    function setBack(url) {
+      var cur = backArt.querySelector('img');
+      if (!url) { if (cur) cur.remove(); el.classList.remove('back-art'); return; }
+      if (cur && cur.__src === url) return;
+      var img = softImg(url, 'tc-img', opts.eager);
+      backArt.appendChild(img);
+      el.classList.add('back-art');
+      img.__ready.then(function (ok) { if (!ok) { if (!backArt.querySelector('img')) el.classList.remove('back-art'); return; } if (cur) cur.remove(); });
+    }
+    el.__restyle = function (snap) {
+      var url = explicitArt || artUrl(artKey);
+      setFace(url, explicitStyle || (explicitArt ? ART.id : styleFor(artKey)), snap);
+      setBack(opts.noBackArt ? null : artUrl('extra:card_back'));
+      if (artKey && artKey.indexOf('dx:') === 0 && !opts.title) {
+        var t = artApi.title(artKey.slice(3));
+        titleEl.textContent = t || '';
+      }
     };
-    el.__parts = { art: art, face: face, flip: flip, tilt: tilt, flash: face.querySelector('.tc-flash'), chapter: ch };
+    el.__restyle(false);
+    el.__artNow = function () { return explicitArt || artUrl(artKey); };
+    el.setArt = function (url) { explicitArt = url || null; el.__restyle(false); return el; };
+
+    el.flip = function () { return turn(el); };
+    el.__parts = { art: art, face: face, flip: flip, lift: lift, tilt: tilt, wipe: wipe, sheen: sheen, back: back, flash: face.querySelector('.tc-flash'), chapter: ch };
 
     if (opts.interactive) {
       el.classList.add('interactive');
@@ -399,11 +612,85 @@
     return el;
   }
 
+  // A kintsugi seam: one jagged crack across the art, seeded by the card's
+  // name so each card's repair is its own and stays the same every time.
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  var mendId = 0;
+  function mendSeam(seedText) {
+    var h = 0; for (var i = 0; i < seedText.length; i++) h = (h * 31 + seedText.charCodeAt(i)) | 0;
+    var rnd = seeded(Math.abs(h) % 9973 + 1);
+    var svg = doc.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('class', 'tc-mend');
+    svg.setAttribute('viewBox', '0 0 100 140');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    var gid = 'mend' + (++mendId);
+    svg.innerHTML = '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="1" y2="1">' +
+      '<stop offset="0" stop-color="#8f6418"/><stop offset=".3" stop-color="#f6dc86"/><stop offset=".55" stop-color="#b8861f"/>' +
+      '<stop offset=".8" stop-color="#f1d273"/><stop offset="1" stop-color="#7d5512"/></linearGradient></defs>';
+    // from one edge to another, wandering, with one short branch
+    var y0 = 20 + rnd() * 40, y1 = 80 + rnd() * 45, pts = [[0, y0]];
+    for (var k = 1; k < 9; k++) {
+      var t = k / 9;
+      pts.push([t * 100 + (rnd() - 0.5) * 6, y0 + (y1 - y0) * t + (rnd() - 0.5) * 16]);
+    }
+    pts.push([100, y1]);
+    var d = 'M' + pts.map(function (p) { return p[0].toFixed(1) + ' ' + p[1].toFixed(1); }).join(' L');
+    var b = pts[3 + Math.floor(rnd() * 3)];
+    var d2 = 'M' + b[0].toFixed(1) + ' ' + b[1].toFixed(1) + ' l' + (6 + rnd() * 8).toFixed(1) + ' ' + (-10 - rnd() * 12).toFixed(1) + ' l' + (4 + rnd() * 5).toFixed(1) + ' ' + (-4 - rnd() * 6).toFixed(1);
+    [[d, 2.6], [d2, 1.8]].forEach(function (s) {
+      var under = doc.createElementNS(SVGNS, 'path');
+      under.setAttribute('d', s[0]); under.setAttribute('class', 'tc-mend-under');
+      under.setAttribute('stroke-width', s[1] + 1.4);
+      var seam = doc.createElementNS(SVGNS, 'path');
+      seam.setAttribute('d', s[0]); seam.setAttribute('stroke', 'url(#' + gid + ')');
+      seam.setAttribute('stroke-width', s[1]);
+      seam.setAttribute('class', 'tc-mend-seam');
+      svg.appendChild(under); svg.appendChild(seam);
+    });
+    return svg;
+  }
+
+  // A physical turn: the card lifts as it rotates, passes the far side a
+  // little and settles back. CSS holds the end state; WAAPI only carries it.
+  function turn(el, o) {
+    o = o || {};
+    if (el.classList.contains('locked')) return Promise.resolve(el);
+    var p = el.__parts;
+    var toDown = o.down != null ? !!o.down : !el.classList.contains('is-down');
+    if (toDown === el.classList.contains('is-down')) return Promise.resolve(el);
+    if (!o.silent) sfx('flip');
+    if (!moving()) {
+      el.classList.toggle('is-down', toDown);
+      el.dispatchEvent(new CustomEvent('tc-turn', { detail: { down: toDown } }));
+      return Promise.resolve(el);
+    }
+    var a0 = toDown ? 0 : 180, a1 = toDown ? 180 : 0;
+    var sp = o.slow ? { easing: EASE_IN_OUT, duration: o.slow } : SPRING.flip;
+    p.flip.style.transition = 'none';
+    el.classList.toggle('is-down', toDown);
+    el.dispatchEvent(new CustomEvent('tc-turn', { detail: { down: toDown } }));
+    var shadow = el.querySelector('.tc-shadow');
+    var up = o.slow ? 0.10 : 0.06;
+    anim(p.lift, [
+      { transform: 'none' },
+      { transform: 'translateY(-' + (up * 70).toFixed(1) + '%) scale(' + (1 + up) + ')', offset: 0.42 },
+      { transform: 'none' }
+    ], { duration: Math.min(sp.duration, o.slow ? o.slow : 620), easing: EASE_OUT });
+    if (shadow) anim(shadow, [
+      { opacity: 0 , transform: 'none' },
+      { opacity: 0.75, transform: 'translateY(9%) scale(1.08)', offset: 0.42 },
+      { opacity: 0, transform: 'none' }
+    ], { duration: Math.min(sp.duration, o.slow ? o.slow : 620), easing: EASE_OUT });
+    return anim(p.flip, [{ transform: 'rotateY(' + a0 + 'deg)' }, { transform: 'rotateY(' + a1 + 'deg)' }], { duration: sp.duration, easing: sp.easing })
+      .then(function () { p.flip.style.transition = ''; return el; });
+  }
+
   function bindTilt(el) {
     var raf = 0, lx = 0, ly = 0;
     function apply() {
       raf = 0;
-      if (!moving()) return;
+      if (!moving() || el.classList.contains('is-down')) return;
       var r = el.getBoundingClientRect();
       if (!r.width) return;
       var nx = Math.max(0, Math.min(1, (lx - r.left) / r.width));
@@ -465,28 +752,89 @@
     '  gl_FragColor = vec4(mix(page,col,uIntensity),1.0);',
     '}'
   ].join('\n');
+
+  // The card material. One program, four inks:
+  //   uStyle 0 procedural parchment, 1 night linocut (gold leaf on the lines),
+  //   2 risograph (a halftoned metallic third ink, a hair off-register),
+  //   3 pastel (pearl lifting out of the lights), 4 classic (gilt on the yellows).
+  // uHolo adds the one rainbow in the game: a fine-grained diffraction masked
+  // by the art's luminance, plus a sparkle layer that sits above the art and
+  // moves the other way, so the card has depth. uSweep >= 0 drives one pass of
+  // light across the card (reveal and upgrade); otherwise the light follows uLight.
   var FOIL_FRAG = PREC + [
     'varying vec2 vUv;',
-    'uniform sampler2D uTex; uniform float uTime; uniform float uStrength; uniform vec2 uAngle; uniform float uHolo; uniform vec4 uCover;',
+    'uniform sampler2D uTex; uniform float uTime; uniform float uStrength; uniform vec2 uLight;',
+    'uniform float uHolo; uniform vec4 uCover; uniform float uStyle; uniform float uGround; uniform float uSweep; uniform float uDepth;',
     NOISE_GLSL,
     'vec3 spectrum(float t){ return 0.5+0.5*cos(6.28318*(t+vec3(0.0,0.33,0.67))); }',
+    'vec3 screenB(vec3 a, vec3 b){ return 1.0-(1.0-a)*(1.0-b); }',
+    'vec3 tex(vec2 u){ return texture2D(uTex, clamp(u,0.0,1.0)*uCover.xy+uCover.zw).rgb; }',
     'void main(){',
     '  vec2 uv = vec2(vUv.x, 1.0-vUv.y);',
-    '  vec2 tuv = uv*uCover.xy+uCover.zw;',
-    '  vec4 src = texture2D(uTex, tuv);',
-    '  vec3 base = src.rgb;',
-    '  vec2 tilt = uAngle;',
-    '  float band = (uv.x*0.85+uv.y*0.55)+tilt.x*0.55-tilt.y*0.35;',
-    '  float sheen = smoothstep(0.35,0.0,abs(fract(band*1.15+uTime*0.05)-0.5)-0.18);',
-    '  float n = fbm(uv*6.0+tilt*2.0+uTime*0.08);',
-    '  float hue = band*1.6+n*0.9+uTime*0.03;',
-    '  vec3 rainbow = spectrum(hue);',
-    '  vec3 gold = vec3(1.0,0.86,0.52);',
-    '  vec3 tint = mix(gold,rainbow,uHolo);',
-    '  float lum = dot(base,vec3(0.299,0.587,0.114));',
-    '  float mask = smoothstep(0.15,0.95,lum);',
-    '  vec3 col = base + tint*sheen*uStrength*(0.35+mask*0.85);',
-    '  col += tint*uHolo*uStrength*0.10*(0.5+0.5*sin(hue*6.28318));',
+    '  vec2 au = (uv-0.5)*(1.0-0.035*uDepth)+0.5 - uLight*0.012*uDepth;',
+    '  vec3 base = tex(au);',
+    '  float lum = dot(base, vec3(0.299,0.587,0.114));',
+    '  vec2 dir = normalize(vec2(0.82,0.57));',
+    '  float along = dot(uv-0.5, dir);',
+    '  float centre = uSweep >= 0.0 ? mix(-1.0, 1.0, uSweep) : (-uLight.x*0.42 + uLight.y*0.30);',
+    '  float w = (uStyle > 2.5 && uStyle < 3.5) ? 0.30 : 0.15;',
+    '  float spec = exp(-pow((along-centre)/w, 2.0));',
+    '  float fine = vnoise(uv*vec2(120.0,170.0));',
+    '  float crinkle = vnoise(uv*vec2(16.0,23.0)+3.1);',
+    '  vec3 col = base;',
+    '  if (uStyle < 0.5) {',
+    '    float m = smoothstep(0.15,0.95,lum);',
+    '    col = base + vec3(1.0,0.86,0.52)*spec*uStrength*(0.35+m*0.85)*0.8;',
+    '  } else if (uStyle < 1.5) {',
+    '    float warm = smoothstep(-0.02, 0.12, base.r - base.b);',
+    '    float m = smoothstep(0.30,0.72,lum) * (0.30 + 0.70*warm);',
+    '    vec3 leaf = mix(vec3(0.46,0.30,0.07), vec3(1.0,0.86,0.50), 0.30 + 0.50*crinkle + 0.20*fine);',
+    '    vec3 lit = leaf*(0.80 + 1.45*spec) + vec3(1.0,0.97,0.86)*pow(spec,6.0)*0.55;',
+    '    col = mix(base, lit, m*0.92*uStrength);',
+    '    float star = smoothstep(0.78,0.95,lum)*(1.0-warm);',
+    '    col += vec3(1.0,0.95,0.82)*star*spec*0.55*uStrength;',
+    '  } else if (uStyle < 2.5) {',
+    '    vec3 b2 = tex(au+vec2(0.005,-0.004));',
+    '    float ink = 1.0 - smoothstep(0.50,0.84,dot(b2,vec3(0.299,0.587,0.114)));',
+    '    vec2 cell = mat2(0.966,0.259,-0.259,0.966)*(uv*vec2(58.0,83.0));',
+    '    float dotr = length(fract(cell)-0.5);',
+    '    float rad = 0.12 + 0.30*sqrt(ink);',
+    '    float dots = 1.0 - smoothstep(rad-0.05, rad+0.02, dotr);',
+    '    vec3 metal = mix(vec3(0.58,0.52,0.38), vec3(0.99,0.93,0.76), 0.25+0.75*spec);',
+    '    float m = dots*ink;',
+    '    col = mix(base, metal, m*0.62*uStrength);',
+    '    col += vec3(1.0,0.96,0.84)*pow(spec,3.0)*m*0.30*uStrength;',
+    '  } else if (uStyle < 3.5) {',
+    '    float m = smoothstep(0.20,0.70,lum);',
+    '    float shift = sin(along*8.0 + uLight.x*2.2 + crinkle*2.5)*0.5+0.5;',
+    '    vec3 pearl = mix(vec3(1.0,0.95,0.90), vec3(0.88,0.94,1.0), shift);',
+    '    col = screenB(base, pearl*(0.12 + 0.55*spec)*m*uStrength);',
+    '  } else {',
+    '    float yellow = smoothstep(0.10, 0.32, min(base.r, base.g) - base.b);',
+    '    float m = clamp(yellow + 0.20*smoothstep(0.80,0.96,lum), 0.0, 1.0);',
+    '    vec3 gilt = mix(vec3(0.70,0.50,0.12), vec3(1.0,0.90,0.56), 0.35+0.65*crinkle);',
+    '    col = mix(base, gilt*(0.88+1.25*spec), m*0.62*uStrength);',
+    '  }',
+    '  if (uHolo > 0.0) {',
+    '    float grain = hash21(floor(uv*vec2(230.0,330.0)));',
+    '    float hue = along*4.2 + uv.y*0.8 + uLight.x*1.1 - uLight.y*0.7 + grain*0.12 + crinkle*0.35 + uTime*0.015;',
+    '    vec3 rb = spectrum(hue);',
+    '    rb = mix(vec3(dot(rb,vec3(0.3333))), rb, 0.85);',
+    '    float grating = 0.70 + 0.30*sin(along*240.0 + grain*2.5);',
+    '    float hm = mix(0.05 + 0.95*smoothstep(0.18,0.70,lum), 0.20 + 0.65*(1.0-smoothstep(0.45,0.95,lum)), uGround);',
+    '    float amt = (0.30 + 0.80*spec) * grating * (0.75 + 0.40*grain) * hm * uHolo * uStrength;',
+    '    vec3 lit = mix(screenB(col, rb*0.85), col*mix(vec3(1.0), rb*1.7, 0.55), uGround);',
+    '    col = mix(col, lit, clamp(amt,0.0,1.0));',
+    '    vec2 su = uv + uLight*0.022*uDepth;',
+    '    vec2 g = su*vec2(24.0,34.0);',
+    '    vec2 id = floor(g); vec2 f = fract(g)-0.5;',
+    '    float r = hash21(id);',
+    '    vec2 p = vec2(hash21(id+7.1), hash21(id+3.7))-0.5;',
+    '    float d = length(f - p*0.6);',
+    '    float tw = pow(max(0.0, cos(r*40.0 + uLight.x*6.0 + uLight.y*5.0 + uTime*0.7)), 22.0);',
+    '    float sp = smoothstep(0.09, 0.0, d) * tw * step(0.52, r);',
+    '    col += mix(vec3(1.0,0.95,0.86), spectrum(r*3.0+hue), 0.35) * sp * 0.85 * uHolo * uStrength;',
+    '  }',
     '  gl_FragColor = vec4(clamp(col,0.0,1.0),1.0);',
     '}'
   ].join('\n');
@@ -520,8 +868,6 @@
     return { prog: p, u: u };
   }
 
-  // Mood colours (linear 0..1) and intensity/speed. Low contrast by design:
-  // atmosphere behind plates, not a screensaver.
   var MOODS = {
     title:     { a: [0.045, 0.036, 0.032], b: [0.25, 0.085, 0.082], c: [0.46, 0.34, 0.13], i: 1.0, s: 1.0 },
     map:       { a: [0.040, 0.034, 0.028], b: [0.17, 0.115, 0.075], c: [0.40, 0.31, 0.14], i: 0.9, s: 0.8 },
@@ -563,7 +909,6 @@
     var dt = bg.last ? Math.min(0.1, (now - bg.last) / 1000) : 0;
     if (bg.last && now - bg.last < 31) { bg.raf = requestAnimationFrame(bgFrame); return; }
     bg.last = now;
-    // mood tween
     if (bg.tw < 1) {
       bg.tw = Math.min(1, bg.tw + dt / 1.4);
       var k = bg.tw < 0.5 ? 2 * bg.tw * bg.tw : 1 - Math.pow(-2 * bg.tw + 2, 2) / 2;
@@ -572,16 +917,13 @@
       bg.cur.s = bg.from.s + (bg.to.s - bg.from.s) * k;
     }
     if (moving()) bg.time = (bg.time + dt * bg.cur.s) % 3600;
-    var t0 = performance.now();
     bgDraw();
-    // adaptive resolution: if the GPU is struggling, render smaller
     frameTimes.push(dt);
     if (frameTimes.length >= 45) {
       var avg = frameTimes.reduce(function (s, v) { return s + v; }, 0) / frameTimes.length;
       frameTimes.length = 0;
       if (avg > 0.05 && bg.scale > 0.26) { bg.scale = Math.max(0.25, bg.scale - 0.1); bgResize(); }
     }
-    void t0;
     if (moving() || bg.tw < 1) bg.raf = requestAnimationFrame(bgFrame);
     else bg.running = false;
   }
@@ -678,7 +1020,7 @@
 
   // ── motion helpers ──────────────────────────────────────────────────────
   function anim(el, frames, o) {
-    if (!el || !el.animate) return Promise.resolve();
+    if (!el || !el.animate) return Promise.resolve(el);
     try {
       var a = el.animate(frames, o);
       // Never let a stalled timeline (background tab, throttled frame) hang a
@@ -696,6 +1038,8 @@
     return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, top: r.top };
   }
 
+  // Cards land with weight: a spring with a little overshoot, a shadow that
+  // starts wide and soft (the card is in the air) and tightens as it lands.
   function deal(elements, o) {
     o = o || {};
     var stagger = o.stagger == null ? 70 : o.stagger;
@@ -703,14 +1047,45 @@
     var list = Array.prototype.slice.call(elements || []);
     if (!moving()) { list.forEach(function (e) { e.style.opacity = ''; }); return Promise.resolve(list); }
     var off = { below: [0, 46, -5], above: [0, -46, 5], left: [-60, 10, -8], right: [60, 10, 8] }[from] || [0, 46, -5];
+    var sp = SPRING.deal;
     var ps = list.map(function (el, i) {
-      setTimeout(function () { if (window.SFX) window.SFX.play('deal'); }, i * stagger);
-      return anim(el, [
-        { transform: 'translate(' + off[0] + 'px,' + off[1] + 'px) rotate(' + off[2] + 'deg) scale(.92)', opacity: 0 },
-        { transform: 'none', opacity: 1 }
-      ], { duration: 440, delay: i * stagger, easing: EASE_BACK, fill: 'backwards' });
+      var delay = i * stagger;
+      if (!o.silent && (!o.sounds || i < o.sounds)) setTimeout(function () { sfx('deal'); }, delay);
+      var j = ((i * 37) % 7 - 3) * 0.6;
+      var target = el.classList && el.classList.contains('tcard') ? el : el.querySelector && el.querySelector('.tcard');
+      var sh = target && target.querySelector('.tc-shadow');
+      if (sh) anim(sh, [{ opacity: 0.65, transform: 'translateY(16%) scale(1.12)' }, { opacity: 0, transform: 'none' }], { duration: sp.duration, delay: delay, easing: sp.easing, fill: 'backwards' });
+      return Promise.all([
+        anim(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 160, delay: delay, easing: 'ease-out', fill: 'backwards' }),
+        anim(el, [
+          { transform: 'translate(' + off[0] + 'px,' + off[1] + 'px) rotate(' + (off[2] + j) + 'deg) scale(.94)' },
+          { transform: 'none' }
+        ], { duration: sp.duration, delay: delay, easing: sp.easing, fill: 'backwards' })
+      ]);
     });
     return Promise.all(ps).then(function () { return list; });
+  }
+
+  // Deal a container's cards in the first time it scrolls into view. Before
+  // that its cards are held invisible (class pre-deal) so nothing flashes.
+  var dealIO = null;
+  function dealWhenSeen(container, o) {
+    if (!moving() || !('IntersectionObserver' in window)) return;
+    container.classList.add('pre-deal');
+    if (!dealIO) {
+      dealIO = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          if (!e.isIntersecting) return;
+          dealIO.unobserve(e.target);
+          var c = e.target, oo = c.__dealOpts || {};
+          var kids = Array.prototype.slice.call(c.children);
+          deal(kids, oo);
+          c.classList.remove('pre-deal');
+        });
+      }, { rootMargin: '0px 0px -10% 0px' });
+    }
+    container.__dealOpts = o || {};
+    dealIO.observe(container);
   }
 
   function enter(el) {
@@ -753,19 +1128,22 @@
     return anim(el, [{ transform: 'scale(1.28)' }, { transform: 'scale(1)' }], { duration: 320, easing: EASE_BACK });
   }
 
-  function burst(el) {
+  // One fine gold ring. Kept for holo and for upgrades into holo only.
+  function burst(el, o) {
+    o = o || {};
     var c = centreOf(el);
     var base = Math.max(40, Math.min(c.w || 60, c.h || 60));
     if (!moving()) return Promise.resolve();
-    var ps = [0, 110].map(function (delay, i) {
+    var rings = o.single ? [0] : [0, 110];
+    var ps = rings.map(function (delay, i) {
       var ring = mk('div', 'fx-ring', doc.body);
       ring.style.left = c.x + 'px'; ring.style.top = c.y + 'px';
       ring.style.width = ring.style.height = base + 'px';
-      if (i) ring.style.borderWidth = '1.5px';
+      if (i || o.fine) ring.style.borderWidth = '1.5px';
       return anim(ring, [
-        { transform: 'translate(-50%,-50%) scale(.45)', opacity: 0.95 },
-        { transform: 'translate(-50%,-50%) scale(' + (i ? 2.6 : 2.0) + ')', opacity: 0 }
-      ], { duration: 620, delay: delay, easing: EASE_OUT, fill: 'backwards' }).then(function () { ring.remove(); });
+        { transform: 'translate(-50%,-50%) scale(.6)', opacity: 0.9 },
+        { transform: 'translate(-50%,-50%) scale(' + (i ? 2.6 : 2.1) + ')', opacity: 0 }
+      ], { duration: o.slow ? 1100 : 620, delay: delay, easing: EASE_OUT, fill: 'backwards' }).then(function () { ring.remove(); });
     });
     return Promise.all(ps);
   }
@@ -823,6 +1201,7 @@
     });
   }
 
+  // Lamp-lit dust rising: kept for callers that ask for it by name.
   function embers() {
     if (!moving()) return Promise.resolve();
     var W = innerWidth, H = innerHeight, ps = [];
@@ -845,6 +1224,28 @@
     return Promise.all(ps);
   }
 
+  // Gold motes: a dozen specks drifting up off a holo card. Holo only.
+  function motes(target) {
+    if (!moving()) return Promise.resolve();
+    var c = centreOf(target), ps = [];
+    var n = 14;
+    for (var i = 0; i < n; i++) {
+      var e = mk('div', 'fx-mote', doc.body);
+      var side = i % 2 ? 1 : -1;
+      var x = c.x + side * (c.w * (0.30 + Math.random() * 0.3)), y = c.y + (Math.random() - 0.2) * c.h * 0.6;
+      var s = 2 + Math.random() * 2.5;
+      e.style.left = x + 'px'; e.style.top = y + 'px';
+      e.style.width = e.style.height = s + 'px';
+      var dy = -(60 + Math.random() * 110), sway = side * (6 + Math.random() * 22);
+      ps.push(anim(e, [
+        { transform: 'translate(0,0)', opacity: 0 },
+        { transform: 'translate(' + sway * 0.3 + 'px,' + dy * 0.25 + 'px)', opacity: 0.95, offset: 0.2 },
+        { transform: 'translate(' + sway + 'px,' + dy + 'px)', opacity: 0 }
+      ], { duration: 1700 + Math.random() * 1100, delay: 80 + Math.random() * 600, easing: 'cubic-bezier(.2,.6,.4,1)', fill: 'backwards' }).then((function (el) { return function () { el.remove(); }; })(e)));
+    }
+    return Promise.all(ps);
+  }
+
   function toast(text, ms) {
     var box = doc.querySelector('.fx-toasts') || mk('div', 'fx-toasts', doc.body);
     var t = mk('div', 'toast', box);
@@ -854,15 +1255,54 @@
     return new Promise(function (res) { setTimeout(function () { leave(t).then(function () { t.remove(); res(); }); }, ms || 2400); });
   }
 
-  // ── foil shader (shared GL canvas, used by reveal) ──────────────────────
-  var foil = { canvas: null, gl: null, p: null, tex: null, raf: 0, active: false, angle: [0, 0], target: [0, 0], strength: 0, strengthTo: 0, holo: 0, time: 0, last: 0, cover: [1, 1, 0, 0] };
+  // ── light: pointer, device tilt, or a slow drift when there is neither ──
+  var light = { x: 0, y: 0, src: 'drift', last: 0, tiltOn: false, tiltAsked: false, listeners: 0 };
+  function tiltNeedsPermission() {
+    return typeof window.DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function' && !light.tiltOn;
+  }
+  function onOrient(e) {
+    if (e.gamma == null) return;
+    light.tiltOn = true;
+    light.x = Math.max(-1, Math.min(1, e.gamma / 28));
+    light.y = Math.max(-1, Math.min(1, ((e.beta || 45) - 45) / 28));
+    light.src = 'tilt'; light.last = performance.now();
+  }
+  function listenTilt(on) {
+    light.listeners += on ? 1 : -1;
+    if (light.listeners === 1 && on) addEventListener('deviceorientation', onOrient);
+    if (light.listeners <= 0) { light.listeners = 0; removeEventListener('deviceorientation', onOrient); }
+  }
+  // Must be called from a tap. iOS asks once; elsewhere it resolves at once.
+  function requestTilt() {
+    light.tiltAsked = true;
+    if (!tiltNeedsPermission()) return Promise.resolve(true);
+    return DeviceOrientationEvent.requestPermission().then(function (s) { return s === 'granted'; }, function () { return false; });
+  }
+  function lightAt(now) {
+    if (now - light.last > 1600) {
+      // nobody is steering: let the lamp drift slowly round the card
+      var t = now / 1000;
+      return [Math.sin(t * 0.33) * 0.55, Math.cos(t * 0.23) * 0.35];
+    }
+    return [light.x, light.y];
+  }
+  function pointerLight(e, el) {
+    var r = el.getBoundingClientRect();
+    light.x = Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / (r.width * 0.75)));
+    light.y = Math.max(-1, Math.min(1, (e.clientY - (r.top + r.height / 2)) / (r.height * 0.75)));
+    light.src = 'pointer'; light.last = performance.now();
+  }
+
+  // ── the shared foil context ─────────────────────────────────────────────
+  var STYLE_NUM = { linocut: 1, riso: 2, pastel: 3, rws: 4 };
+  var foil = { canvas: null, gl: null, p: null, tex: null, raf: 0, active: false, angle: [0, 0], strength: 0, strengthTo: 0, holo: 0, time: 0, last: 0, cover: [1, 1, 0, 0], style: 0, ground: 1, sweep: -1, sweepT: 0, sweepDur: 0, host: null };
   function foilInit() {
     if (foil.gl) return true;
     if (glStatus.foil.indexOf('error') === 0 || glStatus.foil === 'unavailable') return false;
     var c = doc.createElement('canvas');
     c.className = 'fx-foil-gl';
     var gl = null;
-    try { gl = c.getContext('webgl', { antialias: false, alpha: false, premultipliedAlpha: false, depth: false }); } catch (e) { gl = null; }
+    try { gl = c.getContext('webgl', { antialias: false, alpha: false, premultipliedAlpha: false, depth: false, powerPreference: 'low-power' }); } catch (e) { gl = null; }
     if (!gl) { glStatus.foil = 'unavailable'; return false; }
     try {
       foil.p = compile(gl, VERT, FOIL_FRAG, 'foil');
@@ -873,6 +1313,8 @@
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      c.addEventListener('webglcontextlost', function (e) { e.preventDefault(); logErr('foil', 'context lost'); foilDetach(); foil.gl = null; glStatus.foil = 'error: context lost'; });
+      doc.addEventListener('visibilitychange', function () { if (doc.hidden) { if (foil.raf) cancelAnimationFrame(foil.raf); foil.raf = 0; } else if (foil.active && !foil.raf) { foil.last = 0; foil.raf = requestAnimationFrame(foilFrame); } });
       glStatus.foil = 'ok';
       return true;
     } catch (e) {
@@ -881,12 +1323,19 @@
       return false;
     }
   }
-  function foilAttach(container, source, holo) {
+  // Put the foil canvas over a card's art. The card's own CSS sheen steps aside
+  // while it is there. Returns false (CSS stays) if GL is unavailable.
+  function foilAttach(cardEl, o) {
+    o = o || {};
+    var p = cardEl.__parts;
+    if (!p || cardEl.edition === 'plain' || cardEl.classList.contains('is-down') && !o.evenDown) return false;
     if (!foilInit()) return false;
-    var gl = foil.gl;
-    // layout size, not the transformed (tilted, wobbling) bounding box
+    foilDetach();
+    var gl = foil.gl, container = p.art;
+    var img = container.querySelector('img.tc-img.in:not(.going)');
+    var source = img && img.complete && img.naturalWidth ? img : paintEmblem(p.chapter.index ? p.chapter : chapterList[3]);
     var r = { width: container.offsetWidth || 1, height: container.offsetHeight || 1 };
-    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    var dpr = Math.min(1.5, window.devicePixelRatio || 1);
     var w = Math.max(2, Math.round(r.width * dpr)), h = Math.max(2, Math.round(r.height * dpr));
     try {
       gl.bindTexture(gl.TEXTURE_2D, foil.tex);
@@ -898,31 +1347,50 @@
     }
     var sw = source.naturalWidth || source.width, sh = source.naturalHeight || source.height;
     var boxA = r.width / r.height, srcA = sw / sh;
-    // object-fit: cover
     if (srcA > boxA) { var sx = boxA / srcA; foil.cover = [sx, 1, (1 - sx) / 2, 0]; }
     else { var sy = srcA / boxA; foil.cover = [1, sy, 0, (1 - sy) / 2]; }
     foil.canvas.width = w; foil.canvas.height = h;
     container.appendChild(foil.canvas);
-    foil.holo = holo ? 1 : 0;
-    foil.strength = 0;
-    // Arcana Pets tuned these for dark painted faces; parchment emblems are
-    // light, so the procedural face gets a gentler pass.
-    var light = source.tagName === 'CANVAS';
-    foil.strengthTo = holo ? (light ? 0.42 : 0.75) : (light ? 0.4 : 0.5);
+    var styled = source.tagName === 'IMG' && cardEl.dataset.style;
+    foil.style = styled ? (STYLE_NUM[cardEl.dataset.style] || 1) : 0;
+    var meta = styled ? styleMeta(cardEl.dataset.style) : null;
+    foil.ground = !styled ? 1 : (meta ? (meta.ground === 'light' ? 1 : 0) : (foil.style === 2 || foil.style === 4 ? 1 : 0));
+    foil.holo = cardEl.edition === 'holo' ? 1 : 0;
+    foil.strength = o.instant ? 1 : 0;
+    foil.strengthTo = 1;
+    foil.sweep = -1;
+    foil.host = cardEl;
     foil.active = true;
     foil.last = 0;
+    cardEl.classList.add('gl-foil');
+    if (o.sweep) sweep(o.sweep);
     if (!foil.raf) foil.raf = requestAnimationFrame(foilFrame);
     return true;
   }
+  function sweep(ms) { foil.sweepT = 0; foil.sweepDur = ms || 1000; foil.sweep = 0; }
   function foilFrame(now) {
     foil.raf = 0;
-    if (!foil.active || !foil.gl) return;
+    if (!foil.active || !foil.gl || doc.hidden) return;
     var dt = foil.last ? Math.min(0.1, (now - foil.last) / 1000) : 0.016;
     foil.last = now;
-    if (moving()) foil.time += dt;
-    foil.strength += (foil.strengthTo - foil.strength) * Math.min(1, dt * 4);
-    foil.angle[0] += (foil.target[0] - foil.angle[0]) * 0.18;
-    foil.angle[1] += (foil.target[1] - foil.angle[1]) * 0.18;
+    var live = moving();
+    if (live) foil.time += dt;
+    foil.strength += (foil.strengthTo - foil.strength) * (live ? Math.min(1, dt * 5) : 1);
+    var target = live ? lightAt(now) : [-0.35, -0.2];
+    var k = light.src === 'drift' ? 0.06 : 0.2;
+    foil.angle[0] += (target[0] - foil.angle[0]) * (live ? k : 1);
+    foil.angle[1] += (target[1] - foil.angle[1]) * (live ? k : 1);
+    if (foil.sweep >= 0) {
+      foil.sweepT += dt * 1000;
+      var s = Math.min(1, foil.sweepT / foil.sweepDur);
+      foil.sweep = s < 1 ? s * s * (3 - 2 * s) : -1;
+      if (!live) foil.sweep = -1;
+    }
+    if (foil.host) {
+      // the CSS tilt follows the same light, so frame and art agree
+      foil.host.style.setProperty('--ry', (foil.angle[0] * 9).toFixed(2) + 'deg');
+      foil.host.style.setProperty('--rx', (-foil.angle[1] * 7).toFixed(2) + 'deg');
+    }
     var gl = foil.gl, u = foil.p.u;
     gl.viewport(0, 0, foil.canvas.width, foil.canvas.height);
     gl.useProgram(foil.p.prog);
@@ -931,122 +1399,527 @@
     gl.uniform1i(u.uTex, 0);
     gl.uniform1f(u.uTime, foil.time);
     gl.uniform1f(u.uStrength, foil.strength);
-    gl.uniform2f(u.uAngle, foil.angle[0], foil.angle[1]);
+    gl.uniform2f(u.uLight, foil.angle[0], foil.angle[1]);
     gl.uniform1f(u.uHolo, foil.holo);
     gl.uniform4fv(u.uCover, foil.cover);
+    gl.uniform1f(u.uStyle, foil.style);
+    gl.uniform1f(u.uGround, foil.ground);
+    gl.uniform1f(u.uSweep, foil.sweep);
+    gl.uniform1f(u.uDepth, live ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    foil.raf = requestAnimationFrame(foilFrame);
+    // with motion off one settled frame is enough
+    if (live || foil.sweep >= 0 || Math.abs(foil.strengthTo - foil.strength) > 0.01) foil.raf = requestAnimationFrame(foilFrame);
   }
-  function foilDetach() {
+  function foilDetach(cardEl) {
+    if (cardEl && foil.host !== cardEl) return;
     foil.active = false;
     if (foil.raf) cancelAnimationFrame(foil.raf);
     foil.raf = 0;
+    if (foil.host) { foil.host.classList.remove('gl-foil'); }
+    foil.host = null;
     if (foil.canvas && foil.canvas.parentNode) foil.canvas.remove();
   }
 
-  // ── reveal ──────────────────────────────────────────────────────────────
+  // ── reveal: the signature moment, scaled by rarity ──────────────────────
+  // tiers: plain (dealt, turned, settles, a soft knock), foil (a held beat,
+  // light sweeps the leaf once, a warm bell), holo (the room dims further, the
+  // card rises and turns slowly through its rainbow, one ring, gold motes, a
+  // chord). 'upgrade' turns an owned card into its new edition; 'return' is a
+  // card already held at this edition: shown quietly, no ceremony.
   var revealOpen = null;
   function reveal(cardOpts, o) {
     o = o || {};
-    if (revealOpen) revealOpen.dismiss();
+    if (revealOpen) revealOpen.dismiss(true);
     var opts = {};
     for (var k in cardOpts) opts[k] = cardOpts[k];
+    var to = opts.edition === 'foil' || opts.edition === 'holo' ? opts.edition : 'plain';
+    var from = o.from && ED_RANK[o.from] != null && ED_RANK[o.from] < ED_RANK[to] ? o.from : null;
+    var tier = from ? 'upgrade' : o.quiet ? 'return' : to;
     opts.size = 'l';
-    opts.faceDown = true;
+    opts.faceDown = tier !== 'upgrade';
     opts.interactive = false;
+    opts.eager = true;
+    if (from) opts.edition = from;
     var wasLocked = !!opts.locked;
-    var ov = mk('div', 'fx-reveal', doc.body);
+    var ov = mk('div', 'fx-reveal t-' + tier, doc.body);
     ov.setAttribute('role', 'dialog');
     ov.setAttribute('aria-modal', 'true');
     ov.setAttribute('aria-label', o.caption || opts.name || 'Card');
+    var lamp = mk('div', 'fx-reveal-lamp', ov);
+    lamp.setAttribute('aria-hidden', 'true');
     var c = card(opts);
     ov.appendChild(c);
     var cap = null;
     if (o.caption || o.sub) {
       cap = mk('div', 'fx-reveal-cap plate', ov);
-      if (o.caption) { var h = mk('p', 'cap', cap); h.textContent = o.caption; }
+      if (o.caption) { var hh = mk('p', 'cap', cap); hh.textContent = o.caption; }
       if (o.sub) { var s = mk('p', 'sub', cap); s.textContent = o.sub; }
     }
     var hint = mk('div', 'fx-reveal-hint', ov);
     hint.textContent = 'Tap to continue';
-    var ed = c.edition;
-    var parts = c.__parts;
 
-    function onMove(e) {
-      var r = c.getBoundingClientRect();
-      var nx = (e.clientX - (r.left + r.width / 2)) / (r.width * 0.8);
-      var ny = (e.clientY - (r.top + r.height / 2)) / (r.height * 0.8);
-      nx = Math.max(-1, Math.min(1, nx)); ny = Math.max(-1, Math.min(1, ny));
-      foil.target = [nx, ny];
-      if (moving()) {
-        c.style.setProperty('--ry', (nx * 10).toFixed(2) + 'deg');
-        c.style.setProperty('--rx', (-ny * 8).toFixed(2) + 'deg');
-      }
-      c.style.setProperty('--px', ((nx + 1) / 2).toFixed(3));
-      c.style.setProperty('--py', ((ny + 1) / 2).toFixed(3));
-    }
-    function onTilt(e) {
-      if (e.gamma == null) return;
-      var nx = Math.max(-1, Math.min(1, e.gamma / 30));
-      var ny = Math.max(-1, Math.min(1, (e.beta - 45) / 30));
-      foil.target = [nx, ny];
-      c.style.setProperty('--px', ((nx + 1) / 2).toFixed(3));
-      c.style.setProperty('--py', ((ny + 1) / 2).toFixed(3));
-    }
+    function onMove(e) { if (e.pointerType === 'mouse' || e.buttons) pointerLight(e, c); }
     ov.addEventListener('pointermove', onMove);
-    addEventListener('deviceorientation', onTilt);
+    listenTilt(true);
 
-    var ready = false, resolveFn;
+    var ready = false, closed = false, resolveFn;
     var p = new Promise(function (res) { resolveFn = res; });
-    function dismiss() {
-      if (!revealOpen || revealOpen.el !== ov) return;
-      revealOpen = null;
-      removeEventListener('deviceorientation', onTilt);
+    function dismiss(now) {
+      if (closed) return;
+      closed = true;
+      if (revealOpen && revealOpen.el === ov) revealOpen = null;
+      listenTilt(false);
       doc.removeEventListener('keydown', onKey, true);
-      if (window.SFX) window.SFX.play('tap');
-      leave(ov).then(function () { foilDetach(); ov.remove(); resolveFn(); });
+      if (!now) sfx('tap');
+      var out = now ? Promise.resolve() : leave(ov);
+      out.then(function () { foilDetach(c); ov.remove(); resolveFn(); });
     }
     function onKey(e) { if (ready && (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); dismiss(); } }
     ov.addEventListener('click', function () { if (ready) dismiss(); });
     doc.addEventListener('keydown', onKey, true);
     revealOpen = { el: ov, dismiss: dismiss };
-
-    function startFoil() {
-      if (ed === 'plain' || wasLocked) return;
-      var img = parts.art.querySelector('img');
-      var src = img && img.complete && img.naturalWidth ? img : paintEmblem(parts.chapter.index ? parts.chapter : chapterList[3]);
-      if (foilAttach(parts.art, src, ed === 'holo')) {
-        c.classList.add('gl-foil');
-        // the CSS sheen steps aside for the real shader
-        var sh = parts.face.querySelector('.tc-sheen');
-        if (sh) sh.style.display = 'none';
-      }
-    }
+    function setReady() { if (ready) return; ready = true; ov.classList.add('ready'); }
+    function showCap() { if (cap) cap.classList.add('shown'); }
+    var artWait = Promise.race([c.__artReady, wait(1400)]);
 
     var still = !moving();
-    var dealIn = still ? Promise.resolve() : anim(c, [
-      { transform: 'translateY(60vh) rotate(-8deg) scale(.8)', opacity: 0 },
-      { transform: 'none', opacity: 1 }
-    ], { duration: 560, easing: EASE_BACK, fill: 'backwards' });
-    if (!still) {
-      anim(ov, [{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
+    if (still) {
+      // No motion: the finished card, its material, its caption, its sound.
+      artWait.then(function () {
+        if (from) c.setEdition(to);
+        if (!wasLocked) c.classList.remove('is-down');
+        ov.classList.add('lit');
+        if (tier !== 'return') foilAttach(c, { instant: true });
+        showCap(); setReady();
+      });
+      sfx({ plain: 'knock', foil: 'bell', holo: 'chord', upgrade: to === 'holo' ? 'prism' : 'leaf', 'return': 'knock' }[tier]);
+      return p;
     }
-    if (cap) setTimeout(function () { cap.classList.add('shown'); }, still ? 0 : 900);
-    if (window.SFX) window.SFX.play('deal');
-    dealIn.then(function () {
-      return new Promise(function (r) { setTimeout(r, still ? 0 : 260); });
+
+    anim(ov, [{ opacity: 0 }, { opacity: 1 }], { duration: { plain: 220, 'return': 220, foil: 320, holo: 520, upgrade: 260 }[tier], easing: 'ease-out' });
+    setTimeout(setReady, tier === 'holo' ? 4200 : 2600);   // dismissable even if a timeline stalls
+
+    var sp = SPRING.deal;
+    function dealIn(dist) {
+      sfx('deal');
+      var sh = c.querySelector('.tc-shadow');
+      if (sh) anim(sh, [{ opacity: 0.7, transform: 'translateY(18%) scale(1.15)' }, { opacity: 0, transform: 'none' }], { duration: sp.duration, easing: sp.easing, fill: 'backwards' });
+      return anim(c, [
+        { transform: 'translateY(' + dist + 'vh) rotate(-7deg) scale(.82)', opacity: 0 },
+        { transform: 'translateY(' + (dist * 0.25).toFixed(1) + 'vh) rotate(-2deg) scale(.95)', opacity: 1, offset: 0.25 },
+        { transform: 'none', opacity: 1 }
+      ], { duration: sp.duration + 120, easing: sp.easing, fill: 'backwards' });
+    }
+    function settle() {
+      c.classList.remove('lifted', 'risen');
+      return wait(SPRING.lift.duration * 0.5);
+    }
+
+    if (tier === 'plain' || tier === 'return') {
+      dealIn(50).then(function () { return Promise.all([artWait, wait(140)]); })
+        .then(function () { return wasLocked ? null : turn(c, { silent: false }); })
+        .then(function () { sfx('knock'); ov.classList.add('lit'); showCap(); setReady(); });
+      return p;
+    }
+
+    if (tier === 'foil') {
+      dealIn(50).then(function () {
+        // the held beat: the card comes up off the felt under the lamp
+        c.classList.add('lifted'); sfx('lift');
+        ov.classList.add('lit');
+        return Promise.all([artWait, wait(520)]);
+      }).then(function () {
+        var t = turn(c);
+        setTimeout(function () { foilAttach(c, { sweep: 1100 }); }, 160);
+        return t;
+      }).then(function () {
+        sfx('bell');
+        return settle();
+      }).then(function () { showCap(); setReady(); });
+      return p;
+    }
+
+    if (tier === 'holo') {
+      ov.classList.add('dim');
+      dealIn(56).then(function () {
+        c.classList.add('risen'); sfx('lift');
+        ov.classList.add('lit');
+        return Promise.all([artWait, wait(720)]);
+      }).then(function () {
+        // the face is live while it turns, so the rainbow is seen turning
+        var t = turn(c, { slow: 1350 });
+        setTimeout(function () { foilAttach(c, { sweep: 1700 }); }, 120);
+        setTimeout(function () { sfx('chord'); }, 520);
+        return t;
+      }).then(function () {
+        burst(c, { single: true, fine: true, slow: true });
+        motes(c);
+        return wait(650);
+      }).then(function () {
+        c.classList.remove('risen'); c.classList.add('lifted');
+        return wait(380);
+      }).then(function () { showCap(); setReady(); });
+      return p;
+    }
+
+    // upgrade: the owned card, face up, becomes its new edition
+    anim(c, [{ transform: 'translateY(4vh) scale(.94)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: SPRING.lift.duration, easing: SPRING.lift.easing, fill: 'backwards' });
+    Promise.all([artWait, wait(SPRING.lift.duration * 0.6 + 380)]).then(function () {
+      c.classList.add('lifted');
+      ov.classList.add('lit');
+      sfx(to === 'holo' ? 'prism' : 'leaf');
+      var w = c.__parts.wipe;
+      w.className = 'tc-wipe to-' + to;
+      return anim(w, [
+        { clipPath: 'inset(0 100% 0 0)', opacity: 1 },
+        { clipPath: 'inset(0 0% 0 0)', opacity: 1, offset: 0.7 },
+        { clipPath: 'inset(0 0% 0 0)', opacity: 1 }
+      ], { duration: 640, easing: EASE_IN_OUT, fill: 'forwards' });
     }).then(function () {
-      var f = wasLocked ? Promise.resolve() : c.flip();
-      if (window.SFX) setTimeout(function () { window.SFX.play('reveal'); }, still ? 0 : 180);
-      setTimeout(function () { burst(c); }, still ? 0 : 260);
-      return f;
+      c.setEdition(to);
+      foilAttach(c, { sweep: 1000 });
+      var w = c.__parts.wipe;
+      return anim(w, [{ opacity: 1 }, { opacity: 0 }], { duration: 420, easing: 'ease-out', fill: 'forwards' });
     }).then(function () {
-      startFoil();
-      ready = true;
-      ov.classList.add('ready');
+      if (to === 'holo') burst(c, { single: true, fine: true });
+      return settle();
+    }).then(function () { showCap(); setReady(); });
+    return p;
+  }
+
+  // ── lift a card out of a grid to read it ────────────────────────────────
+  // The grid card's twin rises from where it sat to the centre, can be turned
+  // to its reverse, and is sent home when dismissed.
+  var liftOpen = null;
+  function liftCard(cardOpts, src, o) {
+    o = o || {};
+    if (liftOpen) liftOpen.close(true);
+    var opts = {};
+    for (var k in cardOpts) opts[k] = cardOpts[k];
+    opts.size = 'l'; opts.interactive = false; opts.eager = true; opts.faceDown = false;
+    var ov = mk('div', 'fx-lift', doc.body);
+    ov.setAttribute('role', 'dialog');
+    ov.setAttribute('aria-modal', 'true');
+    ov.setAttribute('aria-label', o.label || opts.name || 'Card');
+    var stage = mk('div', 'fx-lift-stage', ov);
+    var c = card(opts);
+    c.tabIndex = 0;
+    c.setAttribute('role', 'button');
+    stage.appendChild(c);
+    var hint = mk('p', 'fx-lift-hint', ov);
+    hint.textContent = o.hint || 'Tap the card to turn it.';
+    // optional lines under the hint: what the card's marks mean
+    (o.notes || []).forEach(function (t) { var n = mk('p', 'fx-lift-note', ov); n.textContent = t; ov.insertBefore(n, hint); });
+    var row = mk('div', 'fx-lift-row', ov);
+    var tiltBtn = null;
+    var closeBtn = mk('button', 'btn ghost', row);
+    // Offer tilt only where the sensor needs asking (iOS) and has not already
+    // spoken: if orientation events arrive on their own, no button.
+    if (opts.edition && opts.edition !== 'plain' && moving() && !light.tiltAsked) {
+      setTimeout(function () {
+        if (closed || !tiltNeedsPermission() || light.tiltOn) return;
+        tiltBtn = doc.createElement('button');
+        tiltBtn.className = 'btn ghost small';
+        tiltBtn.type = 'button';
+        tiltBtn.textContent = 'Tilt to catch the light';
+        tiltBtn.onclick = function (e) { e.stopPropagation(); requestTilt().then(function (ok) { tiltBtn.remove(); if (!ok) toast('Tilt is off; drag across the card instead.'); }); };
+        row.insertBefore(tiltBtn, closeBtn);
+        enter(tiltBtn);
+      }, 900);
+    }
+    closeBtn.type = 'button';
+    closeBtn.textContent = 'Close';
+
+    var srcRect = src && src.getBoundingClientRect ? src.getBoundingClientRect() : null;
+    function fromTransform() {
+      if (!srcRect || !srcRect.width) return null;
+      var r = c.getBoundingClientRect();
+      if (!r.width) return null;
+      var s = srcRect.width / r.width;
+      var dx = (srcRect.left + srcRect.width / 2) - (r.left + r.width / 2);
+      var dy = (srcRect.top + srcRect.height / 2) - (r.top + r.height / 2);
+      return 'translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px) scale(' + s.toFixed(4) + ')';
+    }
+
+    function onMove(e) { if (e.pointerType === 'mouse' || e.buttons) pointerLight(e, c); }
+    ov.addEventListener('pointermove', onMove);
+    listenTilt(true);
+    c.addEventListener('tc-turn', function (e) {
+      if (e.detail.down) { foilDetach(c); c.style.setProperty('--rx', '0deg'); c.style.setProperty('--ry', '0deg'); }
+      else setTimeout(function () { if (!c.classList.contains('is-down') && liftOpen && liftOpen.el === ov) foilAttach(c); }, moving() ? 260 : 0);
     });
-    // allow dismissing even if animations are disabled or stalled
-    setTimeout(function () { ready = true; ov.classList.add('ready'); }, 2200);
+    c.addEventListener('click', function (e) { e.stopPropagation(); turn(c); });
+    c.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); turn(c); } });
+
+    var closed = false;
+    function close(now) {
+      if (closed) return;
+      closed = true;
+      if (liftOpen && liftOpen.el === ov) liftOpen = null;
+      listenTilt(false);
+      doc.removeEventListener('keydown', onKey, true);
+      foilDetach(c);
+      var home = null;
+      if (!now && moving() && src && src.isConnected) {
+        var r = src.getBoundingClientRect();
+        if (r.bottom > 0 && r.top < innerHeight) { srcRect = r; home = fromTransform(); }
+      }
+      var done = function () {
+        ov.remove();
+        if (src) { src.style.visibility = ''; if (moving() && home) { sfx('knock'); anim(src, [{ transform: 'scale(1.04)' }, { transform: 'none' }], { duration: SPRING.home.duration, easing: SPRING.home.easing }); } }
+        if (o.onClose) o.onClose();
+      };
+      if (now || !moving()) { done(); return; }
+      if (c.classList.contains('is-down')) turn(c, { silent: true });
+      c.classList.remove('lifted');
+      anim(ov, [{ backgroundColor: getComputedStyle(ov).backgroundColor }, { backgroundColor: 'rgba(7,5,4,0)' }], { duration: 320, easing: 'ease-in', fill: 'forwards' });
+      [hint, row].forEach(function (x) { anim(x, [{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' }); });
+      if (home) {
+        anim(c, [{ transform: 'none' }, { transform: home }], { duration: 380, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' }).then(done);
+      } else {
+        leave(ov).then(done);
+      }
+    }
+    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(); } }
+    doc.addEventListener('keydown', onKey, true);
+    closeBtn.onclick = function (e) { e.stopPropagation(); sfx('tap'); close(); };
+    ov.addEventListener('click', function (e) { if (e.target === ov || e.target === stage) close(); });
+    liftOpen = { el: ov, close: close, card: c };
+
+    if (src) src.style.visibility = 'hidden';
+    if (moving()) {
+      var t = fromTransform();
+      sfx('lift');
+      anim(ov, [{ backgroundColor: 'rgba(7,5,4,0)' }, { backgroundColor: getComputedStyle(ov).backgroundColor }], { duration: 300, easing: 'ease-out' });
+      [hint, row].forEach(function (x) { anim(x, [{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: 220, fill: 'backwards' }); });
+      var sh = c.querySelector('.tc-shadow');
+      if (sh) anim(sh, [{ opacity: 0 }, { opacity: 0 }], { duration: SPRING.lift.duration, easing: 'ease-out' });
+      anim(c, t ? [{ transform: t }, { transform: 'none' }] : [{ transform: 'translateY(5vh) scale(.92)', opacity: 0 }, { transform: 'none', opacity: 1 }],
+        { duration: SPRING.lift.duration + 80, easing: SPRING.lift.easing })
+        .then(function () { c.classList.add('lifted'); return Promise.race([c.__artReady, wait(900)]); })
+        .then(function () { if (!closed && !c.classList.contains('is-down')) foilAttach(c, { sweep: c.edition === 'plain' ? 0 : 900 }); });
+    } else {
+      Promise.race([c.__artReady, wait(900)]).then(function () { if (!closed) foilAttach(c, { instant: true }); });
+    }
+    c.focus({ preventScroll: true });
+    return liftOpen;
+  }
+
+  // ── an earned mark, given on the card itself ───────────────────────────
+  // The card (face up, as she holds it) comes in quietly; then the mark is
+  // made: a mended seam is drawn in gold from one edge to the other, a seal is
+  // pressed into the corner. One caption says why. Not a reveal: no lamp, no
+  // ring, no motes. Resolves when dismissed.
+  function markMoment(cardOpts, o) {
+    o = o || {};
+    if (revealOpen) revealOpen.dismiss(true);
+    var opts = {};
+    for (var k in cardOpts) opts[k] = cardOpts[k];
+    var mark = o.mark === 'sealed' ? 'sealed' : 'mended';
+    opts.size = 'l'; opts.faceDown = false; opts.interactive = false; opts.eager = true;
+    opts[mark] = false;
+    var ov = mk('div', 'fx-reveal t-return fx-mark m-' + mark, doc.body);
+    ov.setAttribute('role', 'dialog');
+    ov.setAttribute('aria-modal', 'true');
+    ov.setAttribute('aria-label', o.caption || mark);
+    var c = card(opts);
+    ov.appendChild(c);
+    var cap = mk('div', 'fx-reveal-cap plate', ov);
+    if (o.caption) { var hh = mk('p', 'cap', cap); hh.textContent = o.caption; }
+    if (o.sub) { var s = mk('p', 'sub', cap); s.textContent = o.sub; }
+    var hint = mk('div', 'fx-reveal-hint', ov);
+    hint.textContent = 'Tap to continue';
+    var ready = false, closed = false, resolveFn;
+    var p = new Promise(function (res) { resolveFn = res; });
+    function dismiss(now) {
+      if (closed) return;
+      closed = true;
+      if (revealOpen && revealOpen.el === ov) revealOpen = null;
+      doc.removeEventListener('keydown', onKey, true);
+      if (!now) sfx('tap');
+      (now ? Promise.resolve() : leave(ov)).then(function () { ov.remove(); resolveFn(); });
+    }
+    function onKey(e) { if (ready && (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); dismiss(); } }
+    ov.addEventListener('click', function () { if (ready) dismiss(); });
+    doc.addEventListener('keydown', onKey, true);
+    revealOpen = { el: ov, dismiss: dismiss };
+    function finish() { if (closed) return; cap.classList.add('shown'); ready = true; ov.classList.add('ready', 'lit'); }
+    var artWait = Promise.race([c.__artReady, wait(900)]);
+    if (!moving()) {
+      artWait.then(function () { c.setMarks(mark === 'sealed' ? { sealed: true } : { mended: true }); sfx(mark === 'sealed' ? 'knock' : 'leaf'); finish(); });
+      return p;
+    }
+    setTimeout(function () { if (!ready) finish(); }, 3200);   // dismissable even if a timeline stalls
+    anim(ov, [{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+    anim(c, [{ transform: 'translateY(4vh) scale(.94)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: SPRING.lift.duration, easing: SPRING.lift.easing, fill: 'backwards' });
+    Promise.all([artWait, wait(SPRING.lift.duration * 0.6 + 260)]).then(function () {
+      c.classList.add('lifted');
+      if (mark === 'mended') {
+        c.setMarks({ mended: true });
+        sfx('leaf');
+        var paths = Array.prototype.slice.call(c.querySelectorAll('.tc-mend path'));
+        return Promise.all(paths.map(function (pa, i) {
+          var len = pa.getTotalLength ? pa.getTotalLength() : 200;
+          pa.style.strokeDasharray = len + ' ' + len;
+          var br = i >= 2;  // the short branch follows the main seam
+          return anim(pa, [{ strokeDashoffset: len }, { strokeDashoffset: 0 }], { duration: br ? 380 : 1100, delay: br ? 900 : 0, easing: EASE_IN_OUT, fill: 'backwards' })
+            .then(function () { pa.style.strokeDasharray = ''; });
+        }));
+      }
+      c.setMarks({ sealed: true });
+      var seal = c.querySelector('.tc-seal');
+      sfx('knock');
+      return Promise.all([
+        anim(seal, [{ transform: 'scale(2.4) rotate(-18deg)', opacity: 0 }, { transform: 'scale(.92) rotate(2deg)', opacity: 1, offset: 0.7 }, { transform: 'none', opacity: 1 }], { duration: 520, easing: EASE_OUT, fill: 'backwards' }),
+        wait(360).then(function () { return anim(c.__parts.lift, [{ transform: 'translateY(-3%) scale(1.035)' }, { transform: 'translateY(-2%) scale(1.02)' }, { transform: 'translateY(-3%) scale(1.035)' }], { duration: 220, easing: 'ease-out' }); })
+      ]);
+    }).then(function () { return wait(160); }).then(finish);
+    return p;
+  }
+
+  // ── a little physical turn for map nodes and other single cards ─────────
+  function pick(el) {
+    if (!el || !el.__parts) return Promise.resolve(el);
+    if (!moving()) { el.classList.remove('is-down'); sfx('flip'); return Promise.resolve(el); }
+    el.classList.add('lifted');
+    sfx('lift');
+    return wait(SPRING.lift.duration * 0.35)
+      .then(function () { return el.classList.contains('is-down') ? turn(el) : el; })
+      .then(function () { el.classList.remove('lifted'); sfx('knock'); return wait(180); })
+      .then(function () { return el; });
+  }
+
+  // ── deck styles: choose, and the wave that reprints the table ───────────
+  function preload(url, ms) {
+    if (!url) return Promise.resolve(false);
+    return Promise.race([new Promise(function (res) {
+      var i = new Image(); i.decoding = 'async';
+      i.onload = function () { (i.decode ? i.decode() : Promise.resolve()).then(function () { res(true); }, function () { res(true); }); };
+      i.onerror = function () { res(false); };
+      i.src = url;
+    }), wait(ms || 1500).then(function () { return false; })]);
+  }
+  function inView(el) {
+    var r = el.getBoundingClientRect();
+    return r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth ? r : null;
+  }
+  function restyleImages(instant) {
+    var imgs = doc.querySelectorAll('img[data-art-key]');
+    Array.prototype.forEach.call(imgs, function (img) {
+      var url = artUrl(img.dataset.artKey);
+      if (!url) { img.remove(); return; }
+      if (img.__src === url) return;
+      var swap = function () {
+        img.__src = url;
+        if (img.dataset.retina) img.srcset = url + ' 1x, ' + artRetina(url) + ' 2x';
+        img.src = url;
+      };
+      if (instant || !moving()) { swap(); return; }
+      preload(url).then(function () {
+        anim(img, [{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' }).then(function () {
+          swap();
+          anim(img, [{ opacity: 0 }, { opacity: 1 }], { duration: 360, easing: 'ease-out' });
+        });
+      });
+    });
+  }
+  var switching = false;
+  function setStyle(id) {
+    if (switching || !styleMeta(id)) return Promise.resolve(false);
+    if (id === ART.id && ART.man) { settings.style = id; saveSettings(); return Promise.resolve(true); }
+    switching = true;
+    var prev = { id: ART.id, meta: ART.meta, man: ART.man };
+    return getJSON(ART.base + id + '/manifest.json').then(function (m) {
+      var next = normMan(m);
+      var cards = Array.prototype.slice.call(doc.querySelectorAll('.tcard')).filter(function (c) { return c.__restyle && !c.closest('.fx-chooser'); });
+      var seen = [];
+      cards.forEach(function (c) { var r = moving() && c.classList.contains('on') ? inView(c) : null; if (r) seen.push({ c: c, r: r }); });
+      seen.sort(function (a, b) { return (a.r.top - b.r.top) || (a.r.left - b.r.left); });
+      seen = seen.slice(0, 30);
+      // commit the new style, then reprint
+      ART.id = id; ART.meta = styleMeta(id); ART.man = next;
+      settings.style = id; saveSettings();
+      applyRootStyle();
+      var off = cards.filter(function (c) { return seen.every(function (s) { return s.c !== c; }); });
+      off.forEach(function (c) { c.__restyle(false); });
+      restyleImages(false);
+      if (!seen.length) return true;
+      // preload what will be seen, briefly, so the wave lands on art, not on placeholders
+      return Promise.all(seen.map(function (s) { return preload(s.c.__artNow(), 900); })).then(function () {
+        return Promise.all(seen.map(function (s, i) {
+          var c = s.c, lift = c.__parts.lift;
+          return wait(i * 45).then(function () {
+            if (i % 3 === 0) sfx('flip');
+            return anim(lift, [{ transform: 'none' }, { transform: 'rotateY(90deg) scale(1.03)' }], { duration: 170, easing: 'cubic-bezier(.5,0,.9,.6)' });
+          }).then(function () {
+            c.__restyle(true);
+            return anim(lift, [{ transform: 'rotateY(-90deg) scale(1.03)' }, { transform: 'none' }], { duration: SPRING.flip.duration, easing: SPRING.flip.easing });
+          });
+        }));
+      }).then(function () { return true; });
+    }).catch(function (e) {
+      ART.id = prev.id; ART.meta = prev.meta; ART.man = prev.man; applyRootStyle();
+      logErr('style', e.message || String(e));
+      toast('That deck is not printed yet.');
+      return false;
+    }).then(function (ok) {
+      switching = false;
+      if (ok) ART.listeners.forEach(function (fn) { try { fn(ART.id); } catch (e) { /* ignore */ } });
+      return ok;
+    });
+  }
+
+  // The chooser: each style as a real card, its name and one line.
+  function chooseStyle(o) {
+    o = o || {};
+    var styles = artApi.styles;
+    if (!styles.length) return Promise.resolve(false);
+    var old = doc.querySelector('.fx-chooser'); if (old) old.remove();
+    var ov = mk('div', 'fx-chooser', doc.body);
+    ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Deck style');
+    var panel = mk('div', 'fx-chooser-panel panel', ov);
+    var hh = mk('h3', '', panel); hh.textContent = 'Deck style';
+    var lede = mk('p', 'fx-chooser-lede', panel); lede.textContent = o.lede || 'How your cards are printed. The collection is the same in every style.';
+    var grid = mk('div', 'fx-chooser-grid', panel);
+    var resolve;
+    var p = new Promise(function (r) { resolve = r; });
+    function close(picked) {
+      if (!ov.isConnected) return;
+      doc.removeEventListener('keydown', onKey, true);
+      leave(ov).then(function () { ov.remove(); });
+      if (picked && picked !== ART.id) setStyle(picked).then(resolve);
+      else resolve(false);
+    }
+    function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(null); } }
+    doc.addEventListener('keydown', onKey, true);
+    var cards = [];
+    styles.forEach(function (s) {
+      var b = mk('button', 'fx-style-opt' + (s.id === ART.id ? ' on' : ''), grid);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', s.id === ART.id ? 'true' : 'false');
+      // a real card: the sample's own diagnosis when the caller can name it
+      var m = /\/dx\/([^/.]+)\.[a-z0-9]+$/i.exec(s.sample || '');
+      var who = m && o.nameFor ? o.nameFor(m[1]) : null;
+      var c = card({ name: who ? who.name : s.name, cat: who ? who.cat : 'Anxiety Disorders', size: 's', art: s.sample, style: s.id, edition: 'plain', noBackArt: true });
+      c.setAttribute('aria-hidden', 'true');
+      b.appendChild(c); cards.push(c);
+      var t = mk('span', 'fx-style-text', b);
+      var nm = mk('b', '', t); nm.textContent = s.name;
+      var bl = mk('span', '', t); bl.textContent = s.blurb;
+      if (s.id === ART.id) { var u = mk('small', 'fx-style-in', t); u.textContent = 'In use'; }
+      b.onclick = function () {
+        sfx('tap');
+        if (moving()) { c.classList.add('lifted'); setTimeout(function () { close(s.id); }, 220); } else close(s.id);
+      };
+    });
+    var foot = mk('div', 'fx-chooser-foot', panel);
+    var later = mk('button', 'btn ghost', foot);
+    later.type = 'button';
+    later.textContent = o.dismiss || 'Close';
+    later.onclick = function () { sfx('tap'); close(null); };
+    ov.addEventListener('click', function (e) { if (e.target === ov) close(null); });
+    enter(panel);
+    deal(cards, { stagger: 60, sounds: 2 });
     return p;
   }
 
@@ -1054,11 +1927,11 @@
   var FX = {
     __inadle: true,
     init: init,
-    get settings() { return { crt: settings.crt, motion: settings.motion, sound: settings.sound }; },
+    get settings() { return { crt: settings.crt, motion: settings.motion, sound: settings.sound, style: settings.style, styleOffered: settings.styleOffered }; },
     set: function (key, val) {
       if (!(key in settings)) return FX;
-      settings[key] = !!val;
-      try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch (e) { /* ignore */ }
+      settings[key] = key === 'style' ? String(val || '') : !!val;
+      saveSettings();
       applySettings();
       return FX;
     },
@@ -1067,18 +1940,30 @@
     chapter: chapter,
     chapters: chapterList,
     card: card,
+    turn: turn,
+    pick: pick,
     reveal: reveal,
+    lift: liftCard,
+    mark: markMoment,
     deal: deal,
+    dealWhenSeen: dealWhenSeen,
     enter: enter,
     leave: leave,
     shake: shake,
     flash: flash,
     punch: punch,
     burst: burst,
+    motes: motes,
     float: float,
     typeIn: typeIn,
     embers: embers,
     toast: toast,
+    art: artApi,
+    artImg: artImg,
+    setStyle: setStyle,
+    chooseStyle: chooseStyle,
+    requestTilt: requestTilt,
+    spring: spring,
     glStatus: glStatus,
     errors: errors
   };

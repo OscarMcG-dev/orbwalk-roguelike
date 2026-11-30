@@ -49,20 +49,20 @@
     smelling_salts: { name: "Smelling Salts", desc: "Once per Reading, when composure would fall to nothing, you keep 1 instead.", flavour: "For the moment you are about to go under.", pairs: [] },
     reflex_hammer:  { name: "Reflex Hammer",  desc: "The second wrong guess in each consultation is also free (not at Grand Rounds).", flavour: "Tap twice before you conclude.", pairs: ["owl_feather"] },
     owl_feather:    { name: "Owl Feather",    desc: "Win a consultation with free guesses unused and earn 3 insight for each one left.", flavour: "Wisdom is often the guess not made.", pairs: ["reflex_hammer"] },
-    pocket_manual:  { name: "Pocket Manual",  desc: "Once per sorting board, look up one tile: it is labelled with its diagnosis.", flavour: "Everyone carries one. Nobody admits to opening it.", pairs: [] },
-    tea_cup:        { name: "Tea Cup",        desc: "Restore 1 composure after each differential.", flavour: "Five vignettes, then the kettle.", pairs: [] },
+    tea_cup:       { name: "Tea Cup",        desc: "Restore 1 composure after each differential.", flavour: "Five vignettes, then the kettle.", pairs: [] },
     magnifier:      { name: "Magnifier",      desc: "Once per differential, set the current round aside and return to it last.", flavour: "Look closer, later.", pairs: [] },
     stethoscope:    { name: "Stethoscope",    desc: "Name a consultation by its third clue and restore 1 composure.", flavour: "Listen early and you hear it early.", pairs: ["lantern"] },
     quill:          { name: "Quill",          desc: "A sorting board that beats you still keeps the groups you found: their cards, and 2 insight each.", flavour: "What you write down, you keep.", pairs: ["hourglass"] },
-    prism:          { name: "Prism",          desc: "Editions come one clue easier: holo by clue 3, foil by clue 5.", flavour: "The same light, split finer.", pairs: ["lantern"] },
-    compass:        { name: "Compass",        desc: "On the spread, step to any card in the next row, joined or not.", flavour: "The thread is a suggestion.", pairs: [] },
-    lucky_coin:     { name: "Lucky Coin",     desc: "All insight you gain is increased by a quarter (rounded up).", flavour: "Fortune keeps the prepared company.", pairs: ["silver_bell"] },
-    silver_bell:    { name: "Silver Bell",    desc: "Everything at the Apothecary costs a quarter less.", flavour: "The apothecary knows this ring.", pairs: ["lucky_coin"] },
+    prism:          { name: "Prism",          desc: "Foil comes one clue easier, by clue 5; holo is unchanged.", flavour: "The same light, split finer.", pairs: ["lantern"] },
+    silver_bell:    { name: "Silver Bell",    desc: "Everything at the Apothecary costs a quarter less.", flavour: "The apothecary knows this ring.", pairs: [] },
   };
+  /* Cut in save version 2: they answered the puzzle for her (pocket_manual, differential_list), were an
+     unnoticed reward-rate boost (lucky_coin), or are now the Future position's job (compass). Old saves
+     drop them quietly; see migrateRun. */
+  const CUT = ["pocket_manual", "compass", "lucky_coin", "differential_list"];
   const TINCTURES = {
     second_opinion:    { name: "Second Opinion",    desc: "Shows the chapter of the current consultation.", where: "case" },
-    differential_list: { name: "Differential List", desc: "Narrows the current consultation to four candidates.", where: "case" },
-    steady_hand:       { name: "Steady Hand",       desc: "Your next costly mistake costs nothing.", where: "any" },
+    steady_hand:      { name: "Steady Hand",       desc: "Your next costly mistake costs nothing.", where: "any" },
     tonic:             { name: "Tonic",             desc: "Restore 1 composure.", where: "any" },
   };
   const TINCTURE_CAP = 3;
@@ -83,6 +83,7 @@
     groupsBase: 3, perMistake: 2, quillPerGroup: 2,
     duelPerRight: 2, duelTalismanAt: 4,
     finalInsight: 10,
+    deal: 5, candles: 3, reversedWin: 15,
     price: { talisman: 15, tincture: 6, heal: 8, mend: 20 },
   };
 
@@ -96,7 +97,7 @@
     { id: "supervisor", title: "Supervision", text: "Your supervisor asks, kindly, what you would do differently next time.",
       choices: [{ label: "Answer honestly", fx: { tincture: "steady_hand" } }, { label: "Keep it brief", fx: { insight: 4 } }] },
     { id: "pharmacy", title: "The pharmacy hatch", text: "The pharmacist is closing up and has a few things she can spare.",
-      choices: [{ label: "Take what she offers", fx: { tincture: "tonic" } }, { label: "Pay for the good stuff", fx: { insight: -6, tincture: "differential_list" } }] },
+      choices: [{ label: "Take what she offers", fx: { tincture: "tonic" } }, { label: "Pay for the good stuff", fx: { insight: -6, tincture: "steady_hand" } }] },
     { id: "family", title: "The family meeting", text: "A relative wants to understand what the diagnosis means for the years ahead.",
       choices: [{ label: "Take the time it needs", fx: { hp: -1, talisman: true } }, { label: "Book a proper slot tomorrow", fx: { insight: 4 } }] },
     { id: "handover", title: "Handover", text: "The night team's list is longer than yours, and they look worse than you feel.",
@@ -210,7 +211,7 @@
     if (run.phase !== "map") return [];
     if (!run.at) return run.map.nodes.filter(n => n.row === 0).map(n => n.id);
     const cur = nodeOf(run, run.at);
-    if (has(run, "compass")) return run.map.nodes.filter(n => n.row === cur.row + 1).map(n => n.id);
+    if (run.spread && run.spread.wide) return run.map.nodes.filter(n => n.row === cur.row + 1).map(n => n.id);
     return cur.next.slice();
   }
 
@@ -246,7 +247,7 @@
     const first = !(meta.readings > 0) && !opts.daily;
     const maxHp = depth >= 1 ? 4 : NUM.hp;
     const run = {
-      v: 1, seed, daily: opts.daily || null, depth, first,
+      v: RUN_V, seed, daily: opts.daily || null, depth, first,
       map: genMap(seed, first),
       at: null, visited: [], phase: "map",
       hp: maxHp, maxHp, insight: 0, gathered: 0,
@@ -255,9 +256,15 @@
       enc: null, reward: null, outcome: null,
       log: { cards: [], met: [], wrong: [], reflected: [], ended: "", notes: [] },
       started: opts.now || 0,
+      talBag: [], talRefill: 0,
+      dealt: [], bagAfter: null, spread: null,
     };
     if (!first) run.reward = { type: "talisman", options: talismanOptions(run, "start"), source: "start" };
     if (run.reward) run.phase = "reward";
+    // The spread is dealt from the second Reading on, and only when she owns a card. With nothing
+    // dealt, no phase is added and the Reading is exactly the one she would have had without it.
+    if (!first) deal(run, migrateMeta(meta));
+    if (run.dealt.length) run.phase = "spread";
     return run;
   }
 
@@ -265,11 +272,9 @@
   const has = (run, t) => run.talismans.includes(t);
   function gain(run, n, fx, why) {
     if (n <= 0) return 0;
-    let g = n;
-    if (has(run, "lucky_coin")) g = Math.ceil(n * 1.25);
-    run.insight += g; run.gathered += g;
-    fx.push({ type: "insight", n: g, why: why + (g !== n ? " (Lucky Coin)" : "") });
-    return g;
+    run.insight += n; run.gathered += n;
+    fx.push({ type: "insight", n, why });
+    return n;
   }
   function heal(run, n, fx, why) {
     const before = run.hp;
@@ -289,10 +294,15 @@
   }
   function note(fx, text) { fx.push({ type: "note", text }); }
   function meet(run, dx) { if (!run.log.met.includes(dx)) run.log.met.push(dx); }
-  function wrong(run, dx, from) { if (!run.log.wrong.some(w => w.dx === dx)) run.log.wrong.push({ dx, from }); }
+  /* A diagnosis she got wrong. The "missed" effect lets the Deck remember it, so naming it right later mends the card. */
+  function wrong(run, dx, from, fx) {
+    if (!run.log.wrong.some(w => w.dx === dx)) run.log.wrong.push({ dx, from });
+    if (fx) fx.push({ type: "missed", dx, from });
+  }
   const EDS = ["plain", "foil", "holo"];
   const edRank = e => Math.max(0, EDS.indexOf(e));
-  function card(run, fx, env, dx, edition) {
+  /* from: "case" | "final" | "groups" | "duel". A card won at Grand Rounds ("final") is sealed. */
+  function card(run, fx, env, dx, edition, from) {
     const deck = (env && env.deck) || {};
     const prevRun = run.log.cards.find(c => c.dx === dx);
     const owned = deck[dx];
@@ -301,14 +311,231 @@
     const upgraded = !isNew && edRank(edition) > before;
     if (prevRun) { if (edRank(edition) > edRank(prevRun.edition)) prevRun.edition = edition; }
     else run.log.cards.push({ dx, edition, isNew });
-    fx.push({ type: "card", dx, edition, isNew, upgraded });
+    fx.push({ type: "card", dx, edition, isNew, upgraded, from: from || null });
   }
 
+  /* Holo is named by clue 2 and nothing makes it easier. Prism moves only the foil line. */
   function editionFor(run, shown, final) {
     const p = has(run, "prism") ? 1 : 0;
-    let ed = shown <= 2 + p ? "holo" : shown <= 4 + p ? "foil" : "plain";
+    let ed = shown <= 2 ? "holo" : shown <= 4 + p ? "foil" : "plain";
     if (final && ed === "plain") ed = "foil";
     return ed;
+  }
+
+  /* ---------- the spread ----------
+     From the second Reading on, five owned cards are dealt from the Deck (a marble bag: every owned
+     card is dealt once before any repeats). She lays up to three in Past, Present and Future, upright
+     or reversed. A laid card speaks when the Reading touches its chapter; edition decides how often.
+     Nothing here keys off a diagnosis she has not yet named: Past reads the chapter of her own guess
+     (or of the two options on screen in a differential), Present and Future fire only once a
+     diagnosis is named or found, and reversal is announced on entry. Grand Rounds reads no cards.
+
+     State: run.phase "spread" (before the starting talisman); run.dealt [{dx, edition, mended, sealed}];
+     run.spread = null, or { past|present|future: slot|null, candles, wide, rev: {case, groups, duel} }
+     where slot = {dx, cat, rev, edition, full, mended, sealed, speaks, mendUsed}.
+
+     Actions:   act(run, {t: "lay", past: {dx, rev}|null, present: ..., future: ...}, env)
+                Lays the spread (all three may be null: that is "lay nothing") and moves on to the
+                starting talisman, or the map. Emits {type: "laid", bag, spread} for applyFx.
+     Helpers:   layPreview(run, slots, env)  what a proposed lay would be (same shape as previewSpread)
+                previewSpread(run)           every laid card: rule text, marks, speaks, status; candles
+                encounterTouches(run, kind)  which positions an encounter kind could wake, and whether
+                                             it will be read reversed
+                slotRule(slot, position)     the one-line rule for a laid card as it stands
+                markRules(slot)              the one-line rules of its edition and marks
+                SPREAD_TEXT, POSITIONS       every fixed line of player-facing text
+     Sealed is recorded and shown but has no effect in play (the Significator slot is deferred). */
+  const POSITIONS = {
+    past:    { name: "Past",    kind: "case",   rule: "A wrong guess or missed round in this chapter costs nothing.",
+               reversed: n => `Your next ${n === 1 ? "consultation is" : n + " consultations are"} read reversed: no free guess, no glancing miss. Name it for ${NUM.reversedWin} insight.` },
+    present: { name: "Present", kind: "groups", rule: "Name or find one from this chapter: restore 1 composure.",
+               reversed: n => `Your next ${n === 1 ? "sorting board is" : n + " sorting boards are"} read reversed: one mistake fewer, none free. Sort it for ${NUM.reversedWin} insight.` },
+    future:  { name: "Future",  kind: "duel",   rule: "Name or find one from this chapter: your next step may go to any card in the next row.",
+               reversed: n => `Your next ${n === 1 ? "differential is" : n + " differentials are"} read reversed: no free miss. Score 4 or more for ${NUM.reversedWin} insight.` },
+  };
+  const SLOTS = ["past", "present", "future"];
+  const SPREAD_TEXT = {
+    plain: "Plain: speaks once a Reading.",
+    foil: "Foil: speaks twice a Reading.",
+    holo: "Holo: speaks three times a Reading.",
+    full: "Full suit: you hold the whole chapter, so it speaks once more.",
+    mended: "Mended: the first time its chapter costs you composure, it speaks again.",
+    sealed: "Sealed: named at Grand Rounds. A mark of record; it changes nothing in play.",
+    reversed: "Reversed: the card is silent, and turns its encounters over instead.",
+    candles: `The spread holds ${NUM.candles} candles: each composure it saves or restores burns one.`,
+    grandRounds: "Grand Rounds reads no cards.",
+    touch: "A card is touched when you guess one from its chapter, find or name one, or see one offered in a differential.",
+    enterReversed: {
+      case: `Read reversed: no free guess, no glancing miss. Name it for ${NUM.reversedWin} insight.`,
+      groups: `Read reversed: one mistake fewer, none free. Sort it for ${NUM.reversedWin} insight.`,
+      duel: `Read reversed: no free miss. Score 4 or more for ${NUM.reversedWin} insight.`,
+    },
+  };
+  const catOf = (C, dx) => { const d = C.dx.find(x => x.id === dx); return d ? d.cat : null; };
+  const speaksFor = (edition, full) => Math.max(1, edRank(edition) + 1) + (full ? 1 : 0);
+  function fullSuit(C, deck, cat) {
+    const all = C.dx.filter(d => d.cat === cat);
+    return all.length > 0 && all.every(d => deck[d.id] || deck[String(d.id)]);
+  }
+
+  /* Deal from the marble bag in meta.bag; the bag left over goes back to meta on "lay". */
+  function deal(run, meta) {
+    const owned = Object.keys(meta.deck || {}).map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b);
+    if (!owned.length) return;
+    let bag = (meta.bag || []).map(Number).filter((d, i, a) => owned.includes(d) && a.indexOf(d) === i);
+    const dealt = [];
+    const want = Math.min(NUM.deal, owned.length);
+    let refill = 0;
+    while (dealt.length < want) {
+      if (!bag.length) bag = shuffle(subRng(run, "deal/" + (refill++)), owned.filter(d => !dealt.includes(d)));
+      const d = bag.shift();
+      if (!dealt.includes(d)) dealt.push(d);
+    }
+    run.dealt = dealt.map(dx => {
+      const mk = meta.marks[dx] || {};
+      return { dx, edition: meta.deck[dx] || "plain", mended: !!mk.mended, sealed: !!mk.sealed };
+    });
+    run.bagAfter = bag;
+  }
+
+  /* The spread a set of choices would make, or an error string. Pure. */
+  function buildSpread(run, a, env) {
+    const C = env.C, deck = env.deck || {};
+    const spread = { past: null, present: null, future: null, candles: NUM.candles, wide: false, rev: { case: 0, groups: 0, duel: 0 } };
+    const seen = [];
+    for (const s of SLOTS) {
+      const choice = a[s];
+      if (!choice || choice.dx == null) continue;
+      const dx = Number(choice.dx);
+      const d = run.dealt.find(x => x.dx === dx);
+      if (!d) return "That card was not dealt.";
+      if (seen.includes(dx)) return "A card can be laid only once.";
+      seen.push(dx);
+      const cat = catOf(C, dx);
+      const full = fullSuit(C, Object.keys(deck).length ? deck : Object.fromEntries(run.dealt.map(x => [x.dx, x.edition])), cat);
+      const slot = { dx, cat, rev: !!choice.rev, edition: d.edition, full, mended: d.mended, sealed: d.sealed, speaks: speaksFor(d.edition, full), mendUsed: false };
+      if (slot.rev) spread.rev[POSITIONS[s].kind] += slot.speaks;
+      spread[s] = slot;
+    }
+    return spread;
+  }
+  function layAction(run, a, env, fx) {
+    if (run.phase !== "spread") return;
+    const spread = buildSpread(run, a, env);
+    if (typeof spread === "string") return;
+    const any = SLOTS.some(s => spread[s]);
+    run.spread = any ? spread : null;
+    run.phase = run.reward ? "reward" : "map";
+    fx.push({ type: "laid", bag: (run.bagAfter || []).slice(), spread: Object.fromEntries(SLOTS.map(s => [s, spread[s] ? { dx: spread[s].dx, rev: spread[s].rev } : null])) });
+    if (!any) note(fx, "The spread is left empty this Reading.");
+    for (const s of SLOTS) {
+      const sl = spread[s];
+      if (!sl) continue;
+      note(fx, `${POSITIONS[s].name}: ${slotRule(sl, s)}`);
+    }
+  }
+
+  /* Rule text for a laid (or proposed) card. */
+  function slotRule(sl, s) { return sl.rev ? POSITIONS[s].reversed(sl.speaks) : POSITIONS[s].rule; }
+  function markRules(sl) {
+    const out = [{ id: sl.edition, rule: SPREAD_TEXT[sl.edition] || SPREAD_TEXT.plain }];
+    if (sl.full) out.push({ id: "full", rule: SPREAD_TEXT.full });
+    if (sl.mended) out.push({ id: "mended", rule: SPREAD_TEXT.mended });
+    if (sl.sealed) out.push({ id: "sealed", rule: SPREAD_TEXT.sealed });
+    if (sl.rev) out.push({ id: "reversed", rule: SPREAD_TEXT.reversed });
+    return out;
+  }
+  function describeSpread(spread) {
+    const slots = {};
+    for (const s of SLOTS) {
+      const sl = spread && spread[s];
+      if (!sl) { slots[s] = null; continue; }
+      const needsCandle = s === "past" || s === "present";
+      const status = sl.rev ? "reversed" : sl.speaks <= 0 ? "spent" : needsCandle && spread.candles <= 0 ? "dark" : "ready";
+      const why = { reversed: SPREAD_TEXT.reversed, spent: "It has spoken all it can this Reading.", dark: "No candles left: it stays silent.", ready: `${sl.speaks} to speak.` }[status];
+      slots[s] = Object.assign({}, sl, { position: POSITIONS[s].name, rule: slotRule(sl, s), marks: markRules(sl), status, why });
+    }
+    return { laid: !!spread, slots, candles: spread ? spread.candles : NUM.candles, wide: !!(spread && spread.wide), rev: spread ? Object.assign({}, spread.rev) : { case: 0, groups: 0, duel: 0 }, candlesRule: SPREAD_TEXT.candles };
+  }
+  function previewSpread(run) { return describeSpread(run.spread); }
+  function layPreview(run, slots, env) {
+    const sp = buildSpread(run, slots || {}, env);
+    if (typeof sp === "string") return { error: sp };
+    return describeSpread(SLOTS.some(s => sp[s]) ? sp : null);
+  }
+  /* For a map card of this kind: which laid positions it could wake, and whether it will be read
+     reversed. Never says which chapter, because she has not earned that yet. */
+  function encounterTouches(run, kind) {
+    const sp = run.spread;
+    if (!sp) return { positions: [], reversed: false, text: "" };
+    if (kind === "final") return { positions: [], reversed: false, text: SPREAD_TEXT.grandRounds };
+    const how = {
+      case:   { past: "a wrong guess in its chapter", present: "naming one from its chapter", future: "naming one from its chapter" },
+      groups: { present: "finding a group from its chapter", future: "finding a group from its chapter" },
+      duel:   { past: "a missed round that offers its chapter", present: "a right pick from its chapter", future: "a right pick from its chapter" },
+    }[kind];
+    if (!how) return { positions: [], reversed: false, text: "" };
+    const positions = SLOTS.filter(s => sp[s] && !sp[s].rev && sp[s].speaks > 0 && how[s]).map(s => ({ position: s, how: how[s] }));
+    const reversed = (sp.rev[kind] || 0) > 0;
+    const revSlot = SLOTS.find(s => POSITIONS[s].kind === kind);
+    return { positions, reversed, text: reversed ? POSITIONS[revSlot].reversed(1) : "" };
+  }
+
+  /* ---- the rules the spread bends ---- */
+  function pastReady(run, cat) {
+    const p = run.spread && run.spread.past;
+    return !!(p && !p.rev && p.cat === cat && p.speaks > 0 && run.spread.candles > 0 && !run.study);
+  }
+  function spendPast(run, saved) { run.spread.past.speaks--; run.spread.candles -= Math.max(1, saved || 1); }
+  function pastSilentNote(run, cats, fx) {
+    const p = run.spread && run.spread.past;
+    if (!p || p.rev || !cats.includes(p.cat)) return;
+    if (p.speaks <= 0) note(fx, "Past: it has spoken all it can this Reading, so that miss is charged.");
+    else if (run.spread.candles <= 0) note(fx, "Past: no candles left, so that miss is charged.");
+  }
+  /* Present and Future: a diagnosis from the card's chapter has just been named or found. */
+  function speakOnWin(run, cat, fx) {
+    const sp = run.spread;
+    if (!sp || run.study || cat == null) return;
+    const pr = sp.present;
+    if (pr && !pr.rev && pr.cat === cat) {
+      if (pr.speaks <= 0) note(fx, "Present: it has spoken all it can this Reading.");
+      else if (sp.candles <= 0) note(fx, "Present: no candles left, so it stays silent.");
+      else if (run.hp >= run.maxHp) note(fx, "Present: you are already composed, so it stays silent.");
+      else { heal(run, 1, fx, "Present"); pr.speaks--; sp.candles--; note(fx, "Present: 1 composure restored."); }
+    }
+    const fu = sp.future;
+    if (fu && !fu.rev && fu.cat === cat) {
+      if (fu.speaks <= 0) note(fx, "Future: it has spoken all it can this Reading.");
+      else if (sp.wide) note(fx, "Future: your next step is already open.");
+      else { sp.wide = true; fu.speaks--; note(fx, "Future: your next step may go to any card in the next row."); }
+    }
+  }
+  /* Mended: the first miss in its chapter that actually costs composure gives it one more speak. */
+  function mendOnCost(run, cats, fx) {
+    const sp = run.spread;
+    if (!sp || run.study) return;
+    for (const s of SLOTS) {
+      const sl = sp[s];
+      if (sl && !sl.rev && sl.mended && !sl.mendUsed && cats.includes(sl.cat)) {
+        sl.mendUsed = true; sl.speaks++;
+        note(fx, `Mended (${POSITIONS[s].name}): that cost you, so it speaks once more.`);
+      }
+    }
+  }
+  /* Reversed: turn the encounter just entered over, if a reversed card is waiting for this kind. */
+  function turnOver(run, kind, fx) {
+    const sp = run.spread, enc = run.enc;
+    if (!sp || run.study || !(sp.rev[kind] > 0)) return;
+    sp.rev[kind]--;
+    enc.reversed = true;
+    enc.freeLeft = 0;
+    if (kind === "groups") enc.allowed = Math.max(1, enc.allowed - 1);
+    note(fx, SPREAD_TEXT.enterReversed[kind]);
+  }
+  function reversedWin(run, fx) {
+    gain(run, NUM.reversedWin, fx, "Read reversed");
+    note(fx, `Read reversed and won: ${NUM.reversedWin} insight.`);
   }
 
   /* ---------- encounters ---------- */
@@ -322,19 +549,27 @@
       const max = final && run.depth >= 3 ? 5 : 6;
       const open = Math.min(max, has(run, "lantern") ? 2 : 1);
       const freeLeft = final ? 0 : (run.depth >= 5 ? 0 : 1) + (has(run, "reflex_hammer") ? 1 : 0);
-      run.enc = { kind: "case", final, day, max, shown: open, open, tries: [], costs: [], freeLeft, freeUsed: 0, glances: 0, done: false, won: false, chapter: false, narrowed: null };
+      run.enc = { kind: "case", final, day, max, shown: open, open, tries: [], costs: [], freeLeft, freeUsed: 0, glances: 0, done: false, won: false, chapter: false, reversed: false };
       meet(run, C.days[day].case.dx);
+      if (final && run.spread) note(fx, SPREAD_TEXT.grandRounds);
+      if (!final) turnOver(run, "case", fx);
     } else if (node.kind === "groups") {
       const day = pickContent(C, "groups", env.history, run.used.groups, r, { daily: !!run.daily });
       run.used.groups.push(day);
-      run.enc = { kind: "groups", day, found: [], miss: 0, allowed: 4 + (has(run, "hourglass") ? 1 : 0), freeLeft: 1, sel: [], log: [], done: false, won: false, looked: null };
+      // Tile order is seeded by the Reading, so a board met again is not laid out the same way.
+      const shuffle = hashStr(String(run.seed) + "/board/" + node.id) % 233280;
+      run.enc = { kind: "groups", day, shuffle, found: [], miss: 0, allowed: 4 + (has(run, "hourglass") ? 1 : 0), freeLeft: 1, sel: [], log: [], done: false, won: false, reversed: false };
       C.days[day].groups.forEach(g => meet(run, g.dx));
+      turnOver(run, "groups", fx);
     } else if (node.kind === "duel") {
       const day = pickContent(C, "duel", env.history, run.used.duel, r, { daily: !!run.daily });
       run.used.duel.push(day);
       const n = C.days[day].duel.length;
-      run.enc = { kind: "duel", day, order: [...Array(n).keys()], pos: 0, picks: Array(n).fill(null), misses: 0, freeLeft: 1, aside: false, done: false };
+      // Both options of every round are on screen, so their chapters are earned information.
+      const cats = C.days[day].duel.map(x => [catOf(C, x.answer), catOf(C, x.other)]);
+      run.enc = { kind: "duel", day, cats, order: [...Array(n).keys()], pos: 0, picks: Array(n).fill(null), misses: 0, freeLeft: 1, aside: false, done: false, reversed: false };
       C.days[day].duel.forEach(x => meet(run, x.answer));
+      turnOver(run, "duel", fx);
     } else if (node.kind === "rest") {
       run.enc = { kind: "rest", done: false, choice: null };
     } else if (node.kind === "shop") {
@@ -348,11 +583,24 @@
     run.enc.node = node.id;
   }
 
-  function talismanOptions(run, tag) {
-    const r = subRng(run, "tal/" + tag);
-    const pool = Object.keys(TALISMANS).filter(t => !run.talismans.includes(t));
-    return shuffle(r, pool).slice(0, 3);
+  /* One talisman bag per Reading: offers and shop stock are drawn from it without replacement, and it is
+     refilled (with whatever she does not hold) only when it runs dry. Randomness with a memory. */
+  function drawTalismans(run, n) {
+    run.talBag = (run.talBag || []).filter(t => TALISMANS[t] && !run.talismans.includes(t));
+    const out = [];
+    while (out.length < n) {
+      if (!run.talBag.length) {
+        run.talRefill = (run.talRefill || 0) + 1;
+        const pool = Object.keys(TALISMANS).filter(t => !run.talismans.includes(t) && !out.includes(t));
+        if (!pool.length) break;
+        run.talBag = shuffle(subRng(run, "talbag/" + run.talRefill), pool);
+      }
+      const t = run.talBag.shift();
+      if (!out.includes(t) && !run.talismans.includes(t)) out.push(t);
+    }
+    return out;
   }
+  function talismanOptions(run) { return drawTalismans(run, 3); }
   function price(run, base) {
     let p = base;
     if (run.depth >= 2) p = Math.round(p * 1.25);
@@ -360,7 +608,7 @@
     return p;
   }
   function shopStock(run, r) {
-    const tal = shuffle(r, Object.keys(TALISMANS).filter(t => !run.talismans.includes(t))).slice(0, 2);
+    const tal = drawTalismans(run, 2);
     const tin = shuffle(r, Object.keys(TINCTURES)).slice(0, run.depth >= 2 ? 2 : 3);
     return [
       ...tal.map(id => ({ type: "talisman", id, base: NUM.price.talisman, sold: false })),
@@ -371,12 +619,25 @@
   }
 
   /* What a miss in a consultation will cost right now. Used both to decide and to show the cost. */
-  function caseMissCost(run, enc, sameChapter) {
+  /* guessCat: the chapter of the diagnosis she is about to guess (her own choice, so earned
+     information). It only matters when a Past card is laid upright in that chapter. */
+  function caseMissCost(run, enc, sameChapter, guessCat) {
     if (run.study) return { cost: 0, cause: "study" };
-    const glanceOk = !enc.final && sameChapter && (run.depth < 4 || enc.glances === 0);
+    const glanceOk = !enc.final && !enc.reversed && sameChapter && (run.depth < 4 || enc.glances === 0);
     let cost, cause;
     if (glanceOk) { cost = 0; cause = "glance"; }
     else if (enc.freeLeft > 0) { cost = 0; cause = enc.freeUsed >= 1 && has(run, "reflex_hammer") ? "hammer" : "free"; }
+    else if (!enc.final && guessCat != null && pastReady(run, guessCat)) {
+      // Past covers what the miss would have cost (including the 1 for running out), up to the candles left.
+      const lastP = enc.shown >= enc.max;
+      const spent = (enc.costs || []).reduce((n, x) => n + x.cost, 0);
+      const would = Math.max(0, Math.min(1 + (lastP ? 1 : 0), CASE_CAP - spent));
+      if (would > 0) {
+        const saved = Math.min(would, run.spread.candles);
+        return { cost: would - saved, cause: "past", last: lastP, saved };
+      }
+      return caseMissCost(run, enc, sameChapter, null);
+    }
     else if (run.steady > 0) { cost = 0; cause = "steady"; }
     else { cost = 1; cause = null; }
     const last = enc.shown >= enc.max;
@@ -389,14 +650,28 @@
     }
     return { cost, cause, last };
   }
-  function previewCase(run) {
+  /* The cost of her next miss, as two cases (her guess shares the answer's chapter, or not), so the
+     preview never reveals which applies. Pass guessCat (the chapter of the diagnosis she is about to
+     guess) to include her Past card; `past` gives both cases for a guess in the Past card's chapter. */
+  function previewCase(run, guessCat) {
     const enc = run.enc;
-    return { inChapter: caseMissCost(run, enc, true), other: caseMissCost(run, enc, false) };
+    const out = { inChapter: caseMissCost(run, enc, true, guessCat), other: caseMissCost(run, enc, false, guessCat) };
+    const p = run.spread && run.spread.past;
+    out.past = p && !p.rev && !enc.final
+      ? { cat: p.cat, inChapter: caseMissCost(run, enc, true, p.cat), other: caseMissCost(run, enc, false, p.cat) }
+      : null;
+    return out;
   }
+  /* Sorting and differential misses. In a differential the round's two options are on screen, so a
+     Past card in either option's chapter is counted. */
   function previewMistake(run) {
     const enc = run.enc;
     if (run.study) return { cost: 0, cause: "study" };
     if (enc.freeLeft > 0) return { cost: 0, cause: "free" };
+    if (enc.kind === "duel" && enc.cats) {
+      const cats = enc.cats[enc.order[enc.pos]] || [];
+      if (cats.some(c => pastReady(run, c))) return { cost: 0, cause: "past", saved: 1 };
+    }
     if (run.steady > 0) return { cost: 0, cause: "steady" };
     return { cost: 1, cause: null };
   }
@@ -409,18 +684,19 @@
     steady: "Steady Hand: that one costs nothing. The tincture is used.",
     freeSort: "First mistake on the board is free.",
     freeDuel: "First miss in a differential is free.",
+    past: "Past: a miss in this chapter costs nothing.",
+    pastPart: "Past: the last candle covers part of that miss; the rest is charged.",
   };
 
   function caseGuess(run, dx, env, fx) {
     const enc = run.enc, C = env.C;
     if (enc.done || enc.tries.includes(dx)) return;
-    if (enc.narrowed && !enc.narrowed.includes(dx)) return;
     const c = C.days[enc.day].case;
     const ans = c.dx;
     enc.tries.push(dx);
     if (dx === ans) {
       enc.done = true; enc.won = true;
-      if (run.study) { fx.push({ type: "right" }); card(run, fx, env, ans, "plain"); }
+      if (run.study) { fx.push({ type: "right" }); card(run, fx, env, ans, "plain", "case"); }
       else {
         fx.push({ type: "right" });
         const unused = enc.max - enc.shown;
@@ -428,43 +704,56 @@
         else gain(run, NUM.caseBase + NUM.perClue * unused, fx, unused ? `${unused} clue${unused === 1 ? "" : "s"} unread` : "Consultation");
         if (has(run, "owl_feather") && enc.freeLeft > 0) gain(run, NUM.owl * enc.freeLeft, fx, `Owl Feather: ${enc.freeLeft} free guess${enc.freeLeft === 1 ? "" : "es"} unused`);
         if (has(run, "stethoscope") && enc.shown <= 3 && heal(run, 1, fx, "Stethoscope")) note(fx, "Stethoscope: named by the third clue, 1 composure restored.");
-        card(run, fx, env, ans, editionFor(run, enc.shown, enc.final));
+        if (enc.reversed) reversedWin(run, fx);
+        card(run, fx, env, ans, editionFor(run, enc.shown, enc.final), enc.final ? "final" : "case");
+        if (!enc.final) speakOnWin(run, catOf(C, ans), fx);
       }
       fx.push({ type: "played", kind: "case", day: enc.day, won: true, n: enc.tries.length });
       return;
     }
-    const same = C.dx.find(d => d.id === dx)?.cat === C.dx.find(d => d.id === ans)?.cat;
-    const mc = caseMissCost(run, enc, same);
+    const guessCat = catOf(C, dx);
+    const same = guessCat != null && guessCat === catOf(C, ans);
+    const mc = caseMissCost(run, enc, same, guessCat);
     if (mc.cause === "glance") enc.glances++;
     if (mc.cause === "free" || mc.cause === "hammer") { enc.freeLeft--; enc.freeUsed++; }
     if (mc.cause === "steady") run.steady--;
+    if (mc.cause === "past") spendPast(run, mc.saved);
     (enc.costs = enc.costs || []).push({ dx, cost: mc.cost, cause: mc.cause, same });
-    if (!run.study && CAUSE_NOTE[mc.cause]) note(fx, CAUSE_NOTE[mc.cause]);
+    if (!run.study) {
+      if (mc.cause === "past") note(fx, mc.cost ? CAUSE_NOTE.pastPart : CAUSE_NOTE.past);
+      else if (CAUSE_NOTE[mc.cause]) note(fx, CAUSE_NOTE[mc.cause]);
+      if (mc.cost > 0 && !enc.final && mc.cause !== "past") pastSilentNote(run, [guessCat], fx);
+    }
     fx.push({ type: "wrong", glance: mc.cause === "glance" });
     if (mc.last) {
       enc.done = true; enc.won = false;
       if (!run.study) {
-        note(fx, mc.cause === "cap" ? "Out of clues. The answer is shown." : "Out of clues: that costs 1 more, and the answer is shown.");
-        wrong(run, ans, "case");
+        note(fx, mc.cause === "cap" ? "Out of clues. The answer is shown." : mc.cost ? "Out of clues: that costs 1 more, and the answer is shown." : "Out of clues. The answer is shown.");
+        wrong(run, ans, "case", fx);
       }
       hurt(run, mc.cost, fx, `${enc.final ? "Grand Rounds" : "A consultation"} ran out of clues`);
+      if (mc.cost > 0 && !enc.final) mendOnCost(run, [guessCat], fx);
       fx.push({ type: "played", kind: "case", day: enc.day, won: false, n: enc.tries.length });
     } else {
       enc.shown++;
       hurt(run, mc.cost, fx, `A wrong guess at ${enc.final ? "Grand Rounds" : "a consultation"}`);
-      if (run.outcome === "defeat") { enc.done = true; wrong(run, ans, "case"); fx.push({ type: "played", kind: "case", day: enc.day, won: false, n: enc.tries.length }); }
+      if (mc.cost > 0 && !enc.final && run.outcome !== "defeat") mendOnCost(run, [guessCat], fx);
+      if (run.outcome === "defeat") { enc.done = true; wrong(run, ans, "case", fx); fx.push({ type: "played", kind: "case", day: enc.day, won: false, n: enc.tries.length }); }
     }
   }
 
-  function groupsOrder(C, day) {
+  /* Tile order. `shuffle` is the board's run-seeded number (enc.shuffle); without it (Study, saves from
+     before version 2) the original per-day order is kept. Use boardOrder(C, enc) for a live board. */
+  function groupsOrder(C, day, shuffle) {
     const g = C.days[day].groups;
-    return seededShuffle(g.flatMap((grp, gi) => grp.tiles.map(t => ({ t, gi }))), day * 7 + 1);
+    return seededShuffle(g.flatMap((grp, gi) => grp.tiles.map(t => ({ t, gi }))), shuffle != null ? shuffle : day * 7 + 1);
   }
+  const boardOrder = (C, enc) => groupsOrder(C, enc.day, enc.shuffle);
   function groupsSubmit(run, env, fx) {
     const enc = run.enc, C = env.C;
     if (enc.done || enc.sel.length !== 4) return;
     const g = C.days[enc.day].groups;
-    const order = groupsOrder(C, enc.day);
+    const order = boardOrder(C, enc);
     const gis = enc.sel.map(t => order.find(o => o.t === t).gi);
     const counts = [0, 0, 0, 0]; gis.forEach(i => counts[i]++);
     const best = counts.indexOf(Math.max(...counts));
@@ -472,10 +761,12 @@
     if (counts[best] === 4) {
       enc.found.push(best); enc.sel = [];
       fx.push({ type: "right", group: best });
+      if (!run.study) speakOnWin(run, catOf(C, g[best].dx), fx);
       if (enc.found.length === 4) {
         enc.done = true; enc.won = true;
         if (!run.study) gain(run, NUM.groupsBase + NUM.perMistake * (enc.allowed - enc.miss), fx, "Board sorted");
-        g.forEach(x => card(run, fx, env, x.dx, "plain"));
+        if (!run.study && enc.reversed) reversedWin(run, fx);
+        g.forEach(x => card(run, fx, env, x.dx, "plain", "groups"));
         fx.push({ type: "played", kind: "groups", day: enc.day, won: true });
       }
       return;
@@ -490,10 +781,10 @@
     if (enc.miss >= enc.allowed || run.outcome === "defeat") {
       enc.done = true; enc.won = false;
       if (!run.study) {
-        g.forEach((x, i) => { if (!enc.found.includes(i)) wrong(run, x.dx, "groups"); });
+        g.forEach((x, i) => { if (!enc.found.includes(i)) wrong(run, x.dx, "groups", fx); });
         if (has(run, "quill") && enc.found.length) {
           gain(run, NUM.quillPerGroup * enc.found.length, fx, "Quill: groups you found");
-          enc.found.forEach(i => card(run, fx, env, g[i].dx, "plain"));
+          enc.found.forEach(i => card(run, fx, env, g[i].dx, "plain", "groups"));
           note(fx, "Quill: the groups you found are kept.");
         }
       }
@@ -509,16 +800,24 @@
     const rd = rounds[ri];
     if (dx !== rd.answer && dx !== rd.other) return;
     enc.picks[ri] = dx;
-    if (dx === rd.answer) fx.push({ type: "right" });
-    else {
+    const cats = [catOf(C, rd.answer), catOf(C, rd.other)];
+    if (dx === rd.answer) {
+      fx.push({ type: "right" });
+      // A right pick names the diagnosis: its card is won.
+      card(run, fx, env, rd.answer, "plain", "duel");
+      if (!run.study) speakOnWin(run, cats[0], fx);
+    } else {
       enc.misses++;
       const pm = previewMistake(run);
       if (pm.cause === "free") enc.freeLeft--;
       if (pm.cause === "steady") run.steady--;
-      if (!run.study && pm.cost === 0) note(fx, pm.cause === "free" ? CAUSE_NOTE.freeDuel : CAUSE_NOTE.steady);
-      if (!run.study) wrong(run, rd.answer, "duel");
+      if (pm.cause === "past") spendPast(run, 1);
+      if (!run.study && pm.cost === 0) note(fx, pm.cause === "free" ? CAUSE_NOTE.freeDuel : pm.cause === "past" ? CAUSE_NOTE.past : CAUSE_NOTE.steady);
+      if (!run.study && pm.cost > 0) pastSilentNote(run, cats, fx);
+      if (!run.study) wrong(run, rd.answer, "duel", fx);
       fx.push({ type: "wrong" });
       hurt(run, pm.cost, fx, "A miss in a differential");
+      if (pm.cost > 0 && run.outcome !== "defeat") mendOnCost(run, cats, fx);
       if (run.outcome === "defeat") enc.done = true;
     }
   }
@@ -534,6 +833,8 @@
     if (!run.study) {
       gain(run, NUM.duelPerRight * score, fx, `${score} of ${rounds.length}`);
       if (score === rounds.length && heal(run, 1, fx, "Five of five")) note(fx, "Five of five: 1 composure restored.");
+      if (score === rounds.length) { rounds.forEach(x => card(run, fx, env, x.answer, "foil", "duel")); note(fx, "Five of five: this differential's cards come as foil."); }
+      if (enc.reversed && score >= NUM.duelTalismanAt) reversedWin(run, fx);
       if (has(run, "tea_cup") && heal(run, 1, fx, "Tea Cup")) note(fx, "Tea Cup: 1 composure restored.");
       if (score >= NUM.duelTalismanAt) enc.reward = { type: "talisman", options: talismanOptions(run, "duel/" + enc.node), source: "duel" };
     }
@@ -542,21 +843,12 @@
 
   function useTincture(run, id, env, fx) {
     const i = run.tinctures.indexOf(id);
-    if (i < 0) return;
+    if (i < 0 || !TINCTURES[id]) return;
     const enc = run.enc;
     const liveCase = enc && enc.kind === "case" && !enc.done;
     if (TINCTURES[id].where === "case" && !liveCase) return;
     if (id === "tonic" && run.hp >= run.maxHp) return;
     if (id === "second_opinion") { if (enc.chapter) return; enc.chapter = true; }
-    if (id === "differential_list") {
-      if (enc.narrowed) return;
-      const C = env.C, ans = C.days[enc.day].case.dx;
-      const cat = C.dx.find(d => d.id === ans).cat;
-      const r = subRng(run, "dl/" + enc.node);
-      const others = C.dx.filter(d => d.id !== ans && !enc.tries.includes(d.id));
-      const same = shuffle(r, others.filter(d => d.cat === cat)), rest = shuffle(r, others.filter(d => d.cat !== cat));
-      enc.narrowed = shuffle(r, [ans, ...same.concat(rest).slice(0, 3).map(d => d.id)]);
-    }
     if (id === "steady_hand") run.steady++;
     if (id === "tonic") heal(run, 1, fx, "Tonic");
     run.tinctures.splice(i, 1);
@@ -577,13 +869,19 @@
 
   /* ---------- the reducer ---------- */
   function act(prev, a, env) {
-    const run = clone(prev);
+    const run = migrateRun(clone(prev));
     const fx = [];
     const enc = run.enc;
     switch (a.t) {
+      case "lay": layAction(run, a, env, fx); break;
       case "step": {
         if (run.phase !== "map" || !reachable(run).includes(a.node)) break;
         const node = nodeOf(run, a.node);
+        if (run.spread && run.spread.wide) {
+          const cur = run.at && nodeOf(run, run.at);
+          run.spread.wide = false;
+          if (cur && !cur.next.includes(node.id)) note(fx, "Future: you stepped off the thread.");
+        }
         run.at = node.id; run.visited.push(node.id); run.phase = "enc";
         enterNode(run, node, env, fx);
         fx.push({ type: "step", kind: node.kind });
@@ -598,14 +896,6 @@
       }
       case "clear": if (enc && enc.kind === "groups") enc.sel = []; break;
       case "submit": if (enc && enc.kind === "groups") groupsSubmit(run, env, fx); break;
-      case "lookup": {
-        if (!enc || enc.kind !== "groups" || enc.done || enc.looked || !has(run, "pocket_manual")) break;
-        const o = groupsOrder(env.C, enc.day).find(x => x.t === a.tile);
-        if (!o || enc.found.includes(o.gi)) break;
-        enc.looked = { tile: a.tile, gi: o.gi };
-        note(fx, "Pocket Manual: one tile looked up for this board.");
-        break;
-      }
       case "pick": if (enc && enc.kind === "duel") duelPick(run, a.dx, env, fx); break;
       case "next": if (enc && enc.kind === "duel") duelNext(run, env, fx); break;
       case "aside": {
@@ -698,8 +988,50 @@
   }
 
   /* ---------- meta: the Deck and past Readings ---------- */
+  /* Save version 2 adds: marks {dx: {mended, sealed}}, missed {dx: 1} (ever got wrong), bag (the deal's
+     marble bag: owned diagnoses not yet dealt), lastSpread (what was laid last, for "lay as before"). */
+  const META_V = 2, RUN_V = 2;
   function newMeta() {
-    return { v: 1, deck: {}, readings: 0, wins: 0, streak: 0, bestStreak: 0, bestGathered: 0, depthUnlocked: 0, depth: 0, tips: {}, history: [] };
+    return { v: META_V, deck: {}, readings: 0, wins: 0, streak: 0, bestStreak: 0, bestGathered: 0, depthUnlocked: 0, depth: 0, tips: {}, history: [], marks: {}, missed: {}, bag: [], lastSpread: null };
+  }
+  /* Bring any older or partial meta up to the current shape. Never throws; never removes a card. */
+  function migrateMeta(meta) {
+    const m = Object.assign(newMeta(), clone(meta || {}));
+    for (const k of ["deck", "marks", "missed", "tips"]) if (!m[k] || typeof m[k] !== "object" || Array.isArray(m[k])) m[k] = {};
+    if (!Array.isArray(m.bag)) m.bag = [];
+    if (!Array.isArray(m.history)) m.history = [];
+    m.v = META_V;
+    return m;
+  }
+  /* Bring a saved Reading up to the current shape: cut talismans and tinctures are dropped quietly
+     (nothing refunded), a reward or shop offering only cut items is cleared, and new fields get
+     their defaults. Runs on every act(), so a stale save can never crash a rule. Never throws on a
+     well-formed old save. */
+  function migrateRun(run) {
+    if (!run || typeof run !== "object") return run;
+    const known = id => !CUT.includes(id);
+    run.talismans = (run.talismans || []).filter(t => known(t) && TALISMANS[t]);
+    run.tinctures = (run.tinctures || []).filter(t => known(t) && TINCTURES[t]);
+    run.talBag = (run.talBag || []).filter(t => TALISMANS[t]);
+    if (run.talRefill == null) run.talRefill = 0;
+    if (!Array.isArray(run.dealt)) run.dealt = [];
+    if (run.bagAfter === undefined) run.bagAfter = null;
+    if (run.spread === undefined) run.spread = null;
+    if (run.reward) {
+      run.reward.options = (run.reward.options || []).filter(t => TALISMANS[t]);
+      if (!run.reward.options.length) { run.reward = null; if (run.phase === "reward") run.phase = "map"; }
+    }
+    const enc = run.enc;
+    if (enc) {
+      delete enc.narrowed; delete enc.looked;
+      if (enc.kind === "shop" && Array.isArray(enc.stock)) enc.stock = enc.stock.filter(s => s.type === "talisman" ? !!TALISMANS[s.id] : s.type === "tincture" ? !!TINCTURES[s.id] : true);
+      if (enc.reward) {
+        enc.reward.options = (enc.reward.options || []).filter(t => TALISMANS[t]);
+        if (!enc.reward.options.length) enc.reward = null;
+      }
+    }
+    run.v = RUN_V;
+    return run;
   }
   function awardCard(deck, dx, edition) {
     const d = Object.assign({}, deck);
@@ -708,9 +1040,17 @@
     return d;
   }
   function applyFx(meta, fx, run) {
-    let m = Object.assign(newMeta(), clone(meta || {}));
+    let m = migrateMeta(meta);
     for (const f of fx) {
-      if (f.type === "card") m.deck = awardCard(m.deck, f.dx, f.edition);
+      if (f.type === "missed") m.missed[f.dx] = 1;
+      if (f.type === "card") {
+        m.deck = awardCard(m.deck, f.dx, f.edition);
+        const mk = Object.assign({}, m.marks[f.dx]);
+        if (m.missed[f.dx]) mk.mended = true;     // named right after once getting it wrong
+        if (f.from === "final") mk.sealed = true; // named at Grand Rounds
+        if (mk.mended || mk.sealed) m.marks[f.dx] = mk;
+      }
+      if (f.type === "laid") { m.bag = f.bag.slice(); m.lastSpread = f.spread; }
       if (f.type === "end" && run && !run.study) {
         m.readings++;
         const won = f.outcome === "victory";
@@ -743,6 +1083,8 @@
     TALISMANS, TINCTURES, TINCTURE_CAP, DEPTHS, MAX_DEPTH, NUM, EVENTS, KIND_LABEL, ROWS, CAUSE_NOTE,
     genMap, allPaths, mapOk, reachable, nodeOf,
     pickContent, newRun, act, price, previewCase, previewMistake, caseMissCost, describeFx, choiceAllowed,
-    editionFor, edRank, awardCard, applyFx, newMeta, keyFor, groupsOrder, studyRun, todaySeed,
+    editionFor, edRank, awardCard, applyFx, newMeta, keyFor, groupsOrder, boardOrder, studyRun, todaySeed,
+    CUT, POSITIONS, SLOTS, SPREAD_TEXT, migrateMeta, migrateRun,
+    previewSpread, layPreview, encounterTouches, slotRule, markRules, speaksFor, fullSuit,
   };
 });

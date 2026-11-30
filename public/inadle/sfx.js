@@ -100,9 +100,33 @@
     heal: function () { [523, 659, 784].forEach(function (f, i) { tone(f, 0.55, 'sine', 0.06, 1, i * 0.08, 0.03); }); },
     coin: function () { bell(1568, 0.28, 0.06); bell(2093, 0.32, 0.045, 0.06); noise(0.03, 0.05, 'highpass', 4000, 0.7); },
     step: function () { noise(0.08, 0.16, 'lowpass', 380, 0.7); tone(88, 0.1, 'sine', 0.12, 0.7); },
+    // talisman taken: modest, so card ceremonies keep their headroom
     reveal: function () {
-      noise(0.5, 0.05, 'bandpass', 900, 0.6, 0, 4200);
-      [392, 523, 659, 784].forEach(function (f, i) { bell(f, 1.1, 0.06, 0.12 + i * 0.09); });
+      noise(0.3, 0.04, 'bandpass', 900, 0.6, 0, 3000);
+      bell(523, 0.8, 0.05, 0.08); bell(784, 0.9, 0.04, 0.17);
+    },
+    // card handling: felt, paper, wood
+    knock: function () { noise(0.07, 0.11, 'lowpass', 340, 0.7); tone(118, 0.12, 'sine', 0.09, 0.6, 0, 0.004); },
+    lift: function () { noise(0.16, 0.05, 'bandpass', 1500, 0.6, 0, 3400); },
+    // rarity, in three steps of the same family
+    bell: function () {
+      noise(0.05, 0.05, 'lowpass', 340, 0.7);
+      bell(659, 1.3, 0.075, 0.02); bell(988, 1.0, 0.03, 0.05);
+    },
+    chord: function () {
+      tone(196, 2.2, 'sine', 0.045, 1, 0, 0.25);
+      [392, 494, 587, 784].forEach(function (f, i) { bell(f, 1.8, 0.055, 0.05 + i * 0.14); });
+      bell(1175, 1.4, 0.025, 0.72);
+      noise(1.2, 0.018, 'highpass', 6000, 0.5, 0.3);
+    },
+    leaf: function () {
+      noise(0.5, 0.05, 'bandpass', 2200, 0.8, 0, 4200);
+      bell(880, 1.0, 0.055, 0.42);
+    },
+    prism: function () {
+      noise(0.6, 0.04, 'bandpass', 2600, 0.8, 0, 5200);
+      [587, 880, 1175].forEach(function (f, i) { bell(f, 1.3, 0.05, 0.3 + i * 0.12); });
+      tone(294, 1.6, 'sine', 0.035, 1, 0.3, 0.2);
     },
     win: function () { [523, 659, 784, 1047].forEach(function (f, i) { bell(f, 0.8, 0.08, i * 0.11); }); tone(262, 1.2, 'sine', 0.05, 1, 0.2, 0.05); },
     lose: function () { knock(110, 0.32); tone(196, 0.9, 'sine', 0.06, 0.75, 0.12, 0.04); tone(147, 1.2, 'sine', 0.05, 0.85, 0.3, 0.05); }
