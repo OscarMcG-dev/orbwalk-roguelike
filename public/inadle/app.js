@@ -692,8 +692,8 @@ function renderRest(app, r, send) {
   const sec = h("section", { class: "screen enc rest" }, encHead("Respite", "A quiet room before going on. Choose one."));
   const wrongs = r.log.wrong.filter(w => !r.log.reflected.includes(w.dx));
   if (!enc.done) {
-    const restBtn = h("button", { class: "option plate", disabled: r.hp >= r.maxHp, onclick: () => send({ t: "rest" }) },
-      h("b", {}, "Rest"), h("span", {}, r.hp >= r.maxHp ? "Composure is already full." : `Restore ${Math.min(R.NUM.restHeal, r.maxHp - r.hp)} composure.`));
+    const restBtn = h("button", { class: "option plate", onclick: () => send({ t: "rest" }) },
+      h("b", {}, "Rest"), h("span", {}, r.hp >= r.maxHp ? `Composure is already full: sit a while and gain ${R.NUM.restFullInsight} insight.` : `Restore ${Math.min(R.NUM.restHeal, r.maxHp - r.hp)} composure.`));
     const reflect = h("div", { class: "option plate" }, h("b", {}, "Reflect"),
       h("span", {}, wrongs.length ? `Review a card you missed this reading and gain ${R.NUM.reflectInsight} insight.` : "Nothing missed yet this reading: nothing to reflect on."),
       wrongs.length ? h("div", { class: "reflect-list" }, wrongs.map(w => h("button", { class: "btn", onclick: () => send({ t: "reflect", dx: w.dx }) }, DX[w.dx].name))) : null);

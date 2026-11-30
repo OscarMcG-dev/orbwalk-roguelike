@@ -78,7 +78,7 @@
   const MAX_DEPTH = 5;
 
   const NUM = {
-    hp: 5, restHeal: 2, reflectInsight: 5,
+    hp: 5, restHeal: 2, restFullInsight: 3, reflectInsight: 5,
     caseBase: 3, perClue: 2, owl: 3,
     groupsBase: 3, perMistake: 2, quillPerGroup: 2,
     duelPerRight: 2, duelTalismanAt: 4,
@@ -618,7 +618,10 @@
       case "use": useTincture(run, a.id, env, fx); break;
       case "rest": {
         if (!enc || enc.kind !== "rest" || enc.done) break;
-        heal(run, NUM.restHeal, fx, "Rest");
+        // Rest must always be takeable: at full composure with nothing to reflect on, a disabled
+        // Rest left no way off this screen. A full-health rest pays a little insight instead.
+        if (run.hp >= run.maxHp) gain(run, NUM.restFullInsight, fx, "A quiet moment");
+        else heal(run, NUM.restHeal, fx, "Rest");
         enc.done = true; enc.choice = "rest";
         break;
       }
