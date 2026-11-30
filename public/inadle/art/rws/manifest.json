@@ -1,0 +1,567 @@
+{
+ "dx": {
+  "1": {
+   "art": "art/rws/dx/1.webp",
+   "title": "The Ordered Garden"
+  },
+  "2": {
+   "art": "art/rws/dx/2.webp",
+   "title": "The Wandering Gaze"
+  },
+  "3": {
+   "art": "art/rws/dx/3.webp",
+   "title": "The Shifting Page"
+  },
+  "4": {
+   "art": "art/rws/dx/4.webp",
+   "title": "The Short Bridge"
+  },
+  "5": {
+   "art": "art/rws/dx/5.webp",
+   "title": "The Crowing Sparrow"
+  },
+  "6": {
+   "art": "art/rws/dx/6.webp",
+   "title": "The Patient Builder"
+  },
+  "7": {
+   "art": "art/rws/dx/7.webp",
+   "title": "The Whispering Walls"
+  },
+  "8": {
+   "art": "art/rws/dx/8.webp",
+   "title": "The Storm and the Tide"
+  },
+  "9": {
+   "art": "art/rws/dx/9.webp",
+   "title": "The Single Thread"
+  },
+  "10": {
+   "art": "art/rws/dx/10.webp",
+   "title": "The Passing Squall"
+  },
+  "11": {
+   "art": "art/rws/dx/11.webp",
+   "title": "The Odd Hermit"
+  },
+  "12": {
+   "art": "art/rws/dx/12.webp",
+   "title": "The Burning Crown"
+  },
+  "13": {
+   "art": "art/rws/dx/13.webp",
+   "title": "The Low Tide"
+  },
+  "14": {
+   "art": "art/rws/dx/14.webp",
+   "title": "The Gentle Wheel"
+  },
+  "15": {
+   "art": "art/rws/dx/15.webp",
+   "title": "The Heavy Cloak"
+  },
+  "16": {
+   "art": "art/rws/dx/16.webp",
+   "title": "The Long Overcast"
+  },
+  "17": {
+   "art": "art/rws/dx/17.webp",
+   "title": "The Waning Tide"
+  },
+  "18": {
+   "art": "art/rws/dx/18.webp",
+   "title": "The Constant Squall"
+  },
+  "19": {
+   "art": "art/rws/dx/19.webp",
+   "title": "The Restless Watch"
+  },
+  "20": {
+   "art": "art/rws/dx/20.webp",
+   "title": "The Sudden Storm"
+  },
+  "21": {
+   "art": "art/rws/dx/21.webp",
+   "title": "The Watched Guest"
+  },
+  "22": {
+   "art": "art/rws/dx/22.webp",
+   "title": "The Open Gate"
+  },
+  "23": {
+   "art": "art/rws/dx/23.webp",
+   "title": "The Giant Shadow"
+  },
+  "24": {
+   "art": "art/rws/dx/24.webp",
+   "title": "The Taut Thread"
+  },
+  "25": {
+   "art": "art/rws/dx/25.webp",
+   "title": "The Muted Bell"
+  },
+  "26": {
+   "art": "art/rws/dx/26.webp",
+   "title": "The Repeated Key"
+  },
+  "27": {
+   "art": "art/rws/dx/27.webp",
+   "title": "The Magnified Flaw"
+  },
+  "28": {
+   "art": "art/rws/dx/28.webp",
+   "title": "The Crowded House"
+  },
+  "29": {
+   "art": "art/rws/dx/29.webp",
+   "title": "The Thinning Braid"
+  },
+  "30": {
+   "art": "art/rws/dx/30.webp",
+   "title": "The Peeled Bark"
+  },
+  "31": {
+   "art": "art/rws/dx/31.webp",
+   "title": "The Returning Thunder"
+  },
+  "32": {
+   "art": "art/rws/dx/32.webp",
+   "title": "The New Moon Shock"
+  },
+  "33": {
+   "art": "art/rws/dx/33.webp",
+   "title": "The Uprooted Sapling"
+  },
+  "34": {
+   "art": "art/rws/dx/34.webp",
+   "title": "The Turned Fawn"
+  },
+  "35": {
+   "art": "art/rws/dx/35.webp",
+   "title": "The Many Doors"
+  },
+  "36": {
+   "art": "art/rws/dx/36.webp",
+   "title": "The Missing Pages"
+  },
+  "37": {
+   "art": "art/rws/dx/37.webp",
+   "title": "The Glass Pane"
+  },
+  "38": {
+   "art": "art/rws/dx/38.webp",
+   "title": "The Looming Ache"
+  },
+  "39": {
+   "art": "art/rws/dx/39.webp",
+   "title": "The Searching Glass"
+  },
+  "40": {
+   "art": "art/rws/dx/40.webp",
+   "title": "The Unbroken Nerve"
+  },
+  "41": {
+   "art": "art/rws/dx/41.webp",
+   "title": "The Painted Shadow"
+  },
+  "42": {
+   "art": "art/rws/dx/42.webp",
+   "title": "The False Mirror"
+  },
+  "43": {
+   "art": "art/rws/dx/43.webp",
+   "title": "The Swinging Scales"
+  },
+  "44": {
+   "art": "art/rws/dx/44.webp",
+   "title": "The Hidden Feast"
+  },
+  "45": {
+   "art": "art/rws/dx/45.webp",
+   "title": "The Strange Harvest"
+  },
+  "46": {
+   "art": "art/rws/dx/46.webp",
+   "title": "The Narrow Plate"
+  },
+  "47": {
+   "art": "art/rws/dx/47.webp",
+   "title": "The Wakeful Bed"
+  },
+  "48": {
+   "art": "art/rws/dx/48.webp",
+   "title": "The Sleeping Knight"
+  },
+  "49": {
+   "art": "art/rws/dx/49.webp",
+   "title": "The Sudden Slumber"
+  },
+  "50": {
+   "art": "art/rws/dx/50.webp",
+   "title": "The Blocked Pass"
+  },
+  "51": {
+   "art": "art/rws/dx/51.webp",
+   "title": "The Remembered Dream"
+  },
+  "52": {
+   "art": "art/rws/dx/52.webp",
+   "title": "The Dreaming Duellist"
+  },
+  "53": {
+   "art": "art/rws/dx/53.webp",
+   "title": "The Bottomless Cup"
+  },
+  "54": {
+   "art": "art/rws/dx/54.webp",
+   "title": "The Poppy Chain"
+  },
+  "55": {
+   "art": "art/rws/dx/55.webp",
+   "title": "The Snow Peak"
+  },
+  "56": {
+   "art": "art/rws/dx/56.webp",
+   "title": "The Hazy Greenhouse"
+  },
+  "57": {
+   "art": "art/rws/dx/57.webp",
+   "title": "The Spinning Wheel"
+  },
+  "58": {
+   "art": "art/rws/dx/58.webp",
+   "title": "The Stubborn Goat"
+  },
+  "59": {
+   "art": "art/rws/dx/59.webp",
+   "title": "The Broken Fence"
+  },
+  "60": {
+   "art": "art/rws/dx/60.webp",
+   "title": "The Sudden Furnace"
+  },
+  "61": {
+   "art": "art/rws/dx/61.webp",
+   "title": "The Idle Hand"
+  },
+  "62": {
+   "art": "art/rws/dx/62.webp",
+   "title": "The Fascinated Watcher"
+  },
+  "63": {
+   "art": "art/rws/dx/63.webp",
+   "title": "The Divided Sky"
+  },
+  "64": {
+   "art": "art/rws/dx/64.webp",
+   "title": "The Smiling Hand"
+  },
+  "65": {
+   "art": "art/rws/dx/65.webp",
+   "title": "The Painted Stage"
+  },
+  "66": {
+   "art": "art/rws/dx/66.webp",
+   "title": "The Golden Pool"
+  },
+  "67": {
+   "art": "art/rws/dx/67.webp",
+   "title": "The Barred Gate"
+  },
+  "68": {
+   "art": "art/rws/dx/68.webp",
+   "title": "The Lone Lighthouse"
+  },
+  "69": {
+   "art": "art/rws/dx/69.webp",
+   "title": "The Perfect Ledger"
+  },
+  "70": {
+   "art": "art/rws/dx/70.webp",
+   "title": "The Shuttered Window"
+  },
+  "71": {
+   "art": "art/rws/dx/71.webp",
+   "title": "The Leaning Vine"
+  },
+  "72": {
+   "art": "art/rws/dx/72.webp",
+   "title": "The Fading Library"
+  },
+  "73": {
+   "art": "art/rws/dx/73.webp",
+   "title": "The Knotted String"
+  },
+  "74": {
+   "art": "art/rws/dx/74.webp",
+   "title": "The Flickering Lamp"
+  },
+  "75": {
+   "art": "art/rws/dx/75.webp",
+   "title": "The Unblown Horn"
+  },
+  "76": {
+   "art": "art/rws/dx/76.webp",
+   "title": "The Cold Brazier"
+  },
+  "77": {
+   "art": "art/rws/dx/77.webp",
+   "title": "The Unspilled Fountain"
+  },
+  "78": {
+   "art": "art/rws/dx/78.webp",
+   "title": "The Wrong Birdsong"
+  },
+  "79": {
+   "art": "art/rws/dx/79.webp",
+   "title": "The Single Twitch"
+  },
+  "80": {
+   "art": "art/rws/dx/80.webp",
+   "title": "The Rocking Rhythm"
+  },
+  "81": {
+   "art": "art/rws/dx/81.webp",
+   "title": "The Frozen Statue"
+  },
+  "82": {
+   "art": "art/rws/dx/82.webp",
+   "title": "The True Reflection"
+  },
+  "83": {
+   "art": "art/rws/dx/83.webp",
+   "title": "The Unruly Abacus"
+  },
+  "84": {
+   "art": "art/rws/dx/84.webp",
+   "title": "The Tangled Quill"
+  },
+  "85": {
+   "art": "art/rws/dx/85.webp",
+   "title": "The Fumbled Catch"
+  },
+  "86": {
+   "art": "art/rws/dx/86.webp",
+   "title": "The Halting Stream"
+  },
+  "87": {
+   "art": "art/rws/dx/87.webp",
+   "title": "The Misread Bow"
+  },
+  "88": {
+   "art": "art/rws/dx/88.webp",
+   "title": "The Turning Season"
+  },
+  "89": {
+   "art": "art/rws/dx/89.webp",
+   "title": "The Wandering Pup"
+  },
+  "90": {
+   "art": "art/rws/dx/90.webp",
+   "title": "The Empty Chair"
+  },
+  "91": {
+   "art": "art/rws/dx/91.webp",
+   "title": "The Returning Cup"
+  },
+  "92": {
+   "art": "art/rws/dx/92.webp",
+   "title": "The Night Rain"
+  },
+  "93": {
+   "art": "art/rws/dx/93.webp",
+   "title": "The Sealed Jar"
+  },
+  "94": {
+   "art": "art/rws/dx/94.webp",
+   "title": "The Burdened Heart"
+  },
+  "95": {
+   "art": "art/rws/dx/95.webp",
+   "title": "The Night Walker"
+  },
+  "96": {
+   "art": "art/rws/dx/96.webp",
+   "title": "The Unseeing Cry"
+  },
+  "97": {
+   "art": "art/rws/dx/97.webp",
+   "title": "The Restless Evening"
+  },
+  "98": {
+   "art": "art/rws/dx/98.webp",
+   "title": "The Mismatched Sun"
+  },
+  "99": {
+   "art": "art/rws/dx/99.webp",
+   "title": "The Slack Bell-Rope"
+  },
+  "100": {
+   "art": "art/rws/dx/100.webp",
+   "title": "The Bending Candle"
+  },
+  "101": {
+   "art": "art/rws/dx/101.webp",
+   "title": "The Hasty Arrow"
+  },
+  "102": {
+   "art": "art/rws/dx/102.webp",
+   "title": "The Distant Harbour"
+  },
+  "103": {
+   "art": "art/rws/dx/103.webp",
+   "title": "The Thorned Gate"
+  },
+  "104": {
+   "art": "art/rws/dx/104.webp",
+   "title": "The Spyglass"
+  },
+  "105": {
+   "art": "art/rws/dx/105.webp",
+   "title": "The Unbidden Curtain"
+  },
+  "106": {
+   "art": "art/rws/dx/106.webp",
+   "title": "The Pressing Crowd"
+  },
+  "107": {
+   "art": "art/rws/dx/107.webp",
+   "title": "The Offered Key"
+  },
+  "108": {
+   "art": "art/rws/dx/108.webp",
+   "title": "The Iron Gauntlet"
+  },
+  "109": {
+   "art": "art/rws/dx/109.webp",
+   "title": "The Enshrined Glove"
+  },
+  "110": {
+   "art": "art/rws/dx/110.webp",
+   "title": "The Borrowed Gown"
+  },
+  "111": {
+   "art": "art/rws/dx/111.webp",
+   "title": "The Galloping Night"
+  },
+  "112": {
+   "art": "art/rws/dx/112.webp",
+   "title": "The Velvet Pillow"
+  },
+  "113": {
+   "art": "art/rws/dx/113.webp",
+   "title": "The Ember Pipe"
+  },
+  "114": {
+   "art": "art/rws/dx/114.webp",
+   "title": "The Shivering Vigil"
+  },
+  "115": {
+   "art": "art/rws/dx/115.webp",
+   "title": "The Empty Pillbox"
+  },
+  "116": {
+   "art": "art/rws/dx/116.webp",
+   "title": "The Lingering Trails"
+  },
+  "117": {
+   "art": "art/rws/dx/117.webp",
+   "title": "The Trembling Dawn"
+  },
+  "118": {
+   "art": "art/rws/dx/118.webp",
+   "title": "The Visiting Strangers"
+  },
+  "119": {
+   "art": "art/rws/dx/119.webp",
+   "title": "The Stepped Stair"
+  },
+  "120": {
+   "art": "art/rws/dx/120.webp",
+   "title": "The Unmasked Lord"
+  },
+  "121": {
+   "art": "art/rws/dx/121.webp",
+   "title": "The Stilled Hand"
+  },
+  "122": {
+   "art": "art/rws/dx/122.webp",
+   "title": "The Inherited Dance"
+  },
+  "123": {
+   "art": "art/rws/dx/123.webp",
+   "title": "The Dented Helm"
+  },
+  "124": {
+   "art": "art/rws/dx/124.webp",
+   "title": "The Guarded Orchard"
+  },
+  "125": {
+   "art": "art/rws/dx/125.webp",
+   "title": "The Fuming Vial"
+  },
+  "126": {
+   "art": "art/rws/dx/126.webp",
+   "title": "The Kaleidoscope Door"
+  },
+  "127": {
+   "art": "art/rws/dx/127.webp",
+   "title": "The Snapped Pipe"
+  },
+  "128": {
+   "art": "art/rws/dx/128.webp",
+   "title": "The Fallen Rider"
+  },
+  "129": {
+   "art": "art/rws/dx/129.webp",
+   "title": "The Broken Pipe"
+  },
+  "130": {
+   "art": "art/rws/dx/130.webp",
+   "title": "The Empty Pot"
+  },
+  "131": {
+   "art": "art/rws/dx/131.webp",
+   "title": "The Racing Pot"
+  },
+  "132": {
+   "art": "art/rws/dx/132.webp",
+   "title": "The Shallow Breath"
+  },
+  "133": {
+   "art": "art/rws/dx/133.webp",
+   "title": "The Slowed Sentinel"
+  },
+  "134": {
+   "art": "art/rws/dx/134.webp",
+   "title": "The Swift Unravelling"
+  }
+ },
+ "extras": {
+  "card_back": "art/rws/x/card_back.webp",
+  "node_case": "art/rws/x/node_case.webp",
+  "node_groups": "art/rws/x/node_groups.webp",
+  "node_duel": "art/rws/x/node_duel.webp",
+  "node_rest": "art/rws/x/node_rest.webp",
+  "node_shop": "art/rws/x/node_shop.webp",
+  "node_event": "art/rws/x/node_event.webp",
+  "boss": "art/rws/x/boss.webp",
+  "title": "art/rws/x/title.webp",
+  "victory": "art/rws/x/victory.webp",
+  "defeat": "art/rws/x/defeat.webp",
+  "relic_reflex_hammer": "art/rws/x/relic_reflex_hammer.webp",
+  "relic_lantern": "art/rws/x/relic_lantern.webp",
+  "relic_hourglass": "art/rws/x/relic_hourglass.webp",
+  "relic_pocket_manual": "art/rws/x/relic_pocket_manual.webp",
+  "relic_lucky_coin": "art/rws/x/relic_lucky_coin.webp",
+  "relic_smelling_salts": "art/rws/x/relic_smelling_salts.webp",
+  "relic_tea_cup": "art/rws/x/relic_tea_cup.webp",
+  "relic_magnifier": "art/rws/x/relic_magnifier.webp",
+  "relic_stethoscope": "art/rws/x/relic_stethoscope.webp",
+  "relic_quill": "art/rws/x/relic_quill.webp",
+  "relic_prism": "art/rws/x/relic_prism.webp",
+  "relic_compass": "art/rws/x/relic_compass.webp",
+  "relic_owl_feather": "art/rws/x/relic_owl_feather.webp",
+  "relic_silver_bell": "art/rws/x/relic_silver_bell.webp"
+ }
+}

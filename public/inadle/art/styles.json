@@ -16,6 +16,14 @@
    "ground": "light",
    "accent": "#b02a3c",
    "sample": "art/riso/dx/12.webp"
+  },
+  {
+   "id": "rws",
+   "name": "Classic",
+   "blurb": "The tarot everyone knows: plain black outlines, bright flat colour and sunny skies.",
+   "ground": "light",
+   "accent": "#d24a2a",
+   "sample": "art/rws/dx/12.webp"
   }
  ]
 }
