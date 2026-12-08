@@ -107,6 +107,7 @@ static folders rather than their own sites, and the root is a launcher that list
 | `https://1v5.dev/arcana-pets/` | the checked-in build in `public/arcana-pets/`, copied verbatim into `dist/` |
 | `https://1v5.dev/closing-time/` | Closing Time's Windows download page (the backdrop scene and one download plate), written by `npm run sync:closing-time` from `tools/closing-time-page.html` (+ `closing-time-backdrop.frag`); the test card ships only in the zip; the zip is the `closing-time-build` release asset, never in git. Recipe: `closing-time/docs/recipes/deploy-web.md` |
 | `https://1v5.dev/closing-time/web/` | the shelved Godot web export (27 Sep), linked only from that page's footer (`npm run sync:closing-time -- --web` refreshes it) |
+| `https://1v5.dev/rally-jolt/`, `/dead-market/`, `/orbwalk-pixel/`, `/late-shift/`, `/arcana-tactics/`, `/tiffin-run/` | the 8 Dec 2026 Godot pixel-art prototypes: checked-in Web exports (Compatibility renderer, no threads) in `public/<slug>/`, built in each repo under `Documents\slices\<id>\` (`late-shift` is `late-shift-diorama`, `tiffin-run` is `scooter-delivery`) with `--headless --export-release Web` and copied verbatim |
 
 Orbwalk Rogue lived at the apex until 2026-09-26. Saves are per origin, so they carried over untouched; old deep links
 with `?tuning=…` or `?dev` are forwarded to `/orbwalk/` by an inline script in `index.html`. To add a game to the

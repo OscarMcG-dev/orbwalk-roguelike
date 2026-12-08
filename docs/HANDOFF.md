@@ -18,6 +18,11 @@ and pitch; (3) add it to the JSON-LD list in `index.html`; (4) `npm test` (`test
 lists agree and that the path is really served). A workshop tile is the same without `href`, as `<li class="tile
 locked">` with a `<button aria-disabled>`.
 
+**9 Dec 2026:** the Stutterstep, Sausage Lab and DEAD CHANNEL workshop tiles were dropped and the six 8 Dec Godot
+prototypes added (Rally Jolt, Dead Market, Orbwalk Pixel, Late Shift Diorama, Arcana Tactics, Tiffin Run). They use the
+`disc` prop; a disc with an `href` now reads PROTOTYPE and has no padlock. Nine tiles outgrow most windows, so the dock
+scrolls at every width (`#shelf` in `launcher.css`; `keepTileInView` already handled it).
+
 **Check it:** `npm run dev`, then `/`, `/?still` (reduced motion), `/?nogl` (2D fallback), `/?boot` (replay the BIOS
 lines). In dev, `__launcher.stage.capture(w, h, seconds)` returns a PNG of the stage after advancing its clock, which
 works even when the tab is hidden; POST it to `/__style-frame` to keep it. `public/og.jpg` was made that way.

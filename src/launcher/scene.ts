@@ -626,10 +626,12 @@ function propStall(accent: string, dim: IUniform<number>) {
 function propDisc(game: Game, dim: IUniform<number>) {
   const g = new Group();
   const tilt = new Group();
-  const faceMat = psx({ color: '#c8d4dc', map: discLabel(game.title, game.accent), disc: true, gloss: 1.6, tint: game.accent, ambient: 0.5, dim });
+  // a playable disc says PROTOTYPE and has no padlock; a workshop disc is locked
+  const sub = game.href ? 'PROTOTYPE' : 'WORKSHOP BUILD';
+  const faceMat = psx({ color: '#c8d4dc', map: discLabel(game.title, game.accent, sub), disc: true, gloss: 1.6, tint: game.accent, ambient: 0.5, dim });
   const front = new Mesh(new RingGeometry(0.12, 0.82, 40, 1), faceMat);
   front.position.z = 0.012;
-  const back = new Mesh(new RingGeometry(0.12, 0.82, 40, 1), psx({ color: '#c8d4dc', map: discLabel(game.title, game.accent), disc: true, gloss: 1.2, tint: game.accent, ambient: 0.5, dim }));
+  const back = new Mesh(new RingGeometry(0.12, 0.82, 40, 1), psx({ color: '#c8d4dc', map: discLabel(game.title, game.accent, sub), disc: true, gloss: 1.2, tint: game.accent, ambient: 0.5, dim }));
   back.rotation.y = Math.PI;
   back.position.z = -0.012;
   const rim = new Mesh(new CylinderGeometry(0.82, 0.82, 0.024, 40, 1, true), psx({ color: '#9fb2bd', chrome: 0.7, dim }));
@@ -647,7 +649,7 @@ function propDisc(game: Game, dim: IUniform<number>) {
   lock.add(lb, sh, hole);
   lock.position.set(0.46, -0.62, 0.22);
   lock.rotation.set(0.1, -0.35, 0.12);
-  g.add(lock);
+  if (!game.href) g.add(lock);
   return {
     group: g,
     animate(t: number, _dt: number, sel: number, reduced: boolean) {

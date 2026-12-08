@@ -282,7 +282,12 @@ html.gl-ready .scan { display: none; }
   border: 1px solid rgba(160, 255, 245, 0.18);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 18px 50px rgba(0, 0, 0, 0.5);
   backdrop-filter: blur(14px) saturate(150%); -webkit-backdrop-filter: blur(14px) saturate(150%);
+  /* nine tiles outgrow most windows: the dock scrolls (main.ts keeps the selected tile in view); the extra top and
+     bottom padding keeps the raised tile and its glow bar inside the scroll box */
+  overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+  padding-top: 14px; padding-bottom: 16px; margin-top: -5px;
 }
+#shelf::-webkit-scrollbar { display: none; }
 .tile { position: relative; width: 172px; flex: none; }
 .tile-hit {
   position: relative; display: flex; align-items: center; gap: 10px; width: 100%; margin: 0;

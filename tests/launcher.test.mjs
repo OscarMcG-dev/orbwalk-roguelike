@@ -39,11 +39,17 @@ test('the shelf has unique ids, real titles and valid accents', () => {
   }
 });
 
-test('the live games are Orbwalk Rogue, Arcana Pets and Closing Time at their sub-paths', () => {
+test('the live games are Orbwalk Rogue, Arcana Pets, Closing Time and the six Godot prototypes at their sub-paths', () => {
   assert.deepEqual(LIVE_GAMES.map(g => [g.id, g.href]), [
     ['orbwalk', '/orbwalk/'],
     ['arcana-pets', '/arcana-pets/'],
     ['closing-time', '/closing-time/'],
+    ['rally-jolt', '/rally-jolt/'],
+    ['dead-market', '/dead-market/'],
+    ['orbwalk-pixel', '/orbwalk-pixel/'],
+    ['late-shift', '/late-shift/'],
+    ['arcana-tactics', '/arcana-tactics/'],
+    ['tiffin-run', '/tiffin-run/'],
   ]);
 });
 

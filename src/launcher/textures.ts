@@ -160,7 +160,7 @@ export function neonSign(text: string, color: string): Texture {
 }
 
 /** Workshop disc label: title across the top band, a small tag under the hub. Transparent elsewhere. */
-export function discLabel(title: string, accent: string): Texture {
+export function discLabel(title: string, accent: string, sub = 'WORKSHOP BUILD'): Texture {
   const [c, g] = canvas(128, 128);
   g.textAlign = 'center';
   g.textBaseline = 'middle';
@@ -175,6 +175,6 @@ export function discLabel(title: string, accent: string): Texture {
   g.fillRect(40, 44, 48, 2);
   g.font = `bold 8px ${FONT}`;
   g.fillStyle = 'rgba(255,255,255,0.8)';
-  g.fillText('WORKSHOP BUILD', 64, 100);
+  g.fillText(sub, 64, 100);
   return tex(c);
 }
